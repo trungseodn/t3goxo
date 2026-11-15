@@ -421,6 +421,20 @@ export class ZTTeamCrawlerCron implements OnApplicationBootstrap {
           continue; /** Chuyển sang URL tiếp theo, không gửi cảnh báo lỗi Telegram */
         }
 
+        /** ZTTeam: Kiểm tra nếu bài viết bị bỏ qua do KHÔNG PHẢI NEWS đối với website tin tức (imsb.info, mv.imsb.info) */
+        const isNotNews = err.message?.includes('KHÔNG PHẢI NEWS');
+        if (isNotNews) {
+          this.logger.log(`[TỰ ĐỘNG BỎ QUA - KHÔNG PHẢI NEWS] Bỏ qua bài không thuộc thể loại tin tức: ${url} (${err.message})`);
+          try {
+            await this.prisma.ztteam_crawl_history.upsert({
+              where: { source_id_url: { source_id: source.id, url } },
+              create: { source_id: source.id, url, status: 'SKIPPED_NOT_NEWS' },
+              update: { status: 'SKIPPED_NOT_NEWS' }
+            });
+          } catch (e) {}
+          continue; /** Chuyển sang URL tiếp theo, không gửi cảnh báo lỗi Telegram */
+        }
+
         /** ZTTeam: Kiểm tra nếu bài viết quá 5 ngày đối với website tin tức */
         const isTooOld = err.message?.includes('Bài viết quá cũ (> 5 ngày)');
         if (isTooOld) {

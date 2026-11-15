@@ -5,6 +5,7 @@ import { PrismaService } from '../prisma/prisma.service';
 import { ZTTeamRenderProcessor } from './render.processor';
 import { ZTTeamWordpressService } from '../wordpress/wordpress.service';
 import { ZTTeamHookVideoService } from '../media/hook-video.service';
+import { ZTTeamAIService } from '../ai/ai.service';
 import { ztteam_isNewsSite } from '../common/ztteam_site_type.util';
 
 @Injectable()
@@ -17,6 +18,7 @@ export class ZTTeamRenderCron implements OnApplicationBootstrap {
     private readonly renderProcessor: ZTTeamRenderProcessor,
     private readonly wordpressService: ZTTeamWordpressService,
     private readonly hookVideoService: ZTTeamHookVideoService,
+    private readonly aiService: ZTTeamAIService,
   ) {}
 
   onApplicationBootstrap() {
@@ -180,6 +182,20 @@ export class ZTTeamRenderCron implements OnApplicationBootstrap {
           });
 
           if (history) continue; /** Already processed */
+
+          /** ZTTeam Gatekeeper: Nếu là website tin tức (imsb.info, mv.imsb.info) -> Kiểm tra thể loại News */
+          if (isNewsSite) {
+            const newsCheck = await this.aiService.ztteam_classifyIsNews(post.title);
+            if (!newsCheck.isNews) {
+              this.logger.log(`[NEWS FILTER] Bỏ qua bài viết không phải News (${newsCheck.reason}): "${post.title}"`);
+              await this.prisma.ztteam_reel_history.upsert({
+                where: { page_id_wp_post_id: { page_id: page.id, wp_post_id: post.id.toString() } },
+                create: { page_id: page.id, wp_post_id: post.id.toString() },
+                update: {},
+              });
+              continue;
+            }
+          }
 
           /** Check queue limit */
           const queueCount = await this.prisma.ztteam_reels.count({

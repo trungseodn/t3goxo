@@ -94,13 +94,23 @@ export class ZTTeamCrawlerService {
     });
     const isNewsSite = ztteam_isNewsSite(targetSiteObj?.wp_url);
 
-    if (isNewsSite && storyData.publishedDate) {
-      const postAgeMs = Date.now() - new Date(storyData.publishedDate).getTime();
-      const postAgeDays = postAgeMs / (1000 * 60 * 60 * 24);
-      if (postAgeDays > 5) {
-        this.logger.warn(`[NEWS GATEKEEPER] Bỏ qua bài viết cũ hơn 5 ngày (${postAgeDays.toFixed(1)} ngày từ ${new Date(storyData.publishedDate).toISOString()}): ${sourceUrl}`);
-        throw new HttpException(`Bài viết quá cũ (> 5 ngày) đối với website tin tức`, HttpStatus.BAD_REQUEST);
+    if (isNewsSite) {
+      if (storyData.publishedDate) {
+        const postAgeMs = Date.now() - new Date(storyData.publishedDate).getTime();
+        const postAgeDays = postAgeMs / (1000 * 60 * 60 * 24);
+        if (postAgeDays > 5) {
+          this.logger.warn(`[NEWS GATEKEEPER] Bỏ qua bài viết cũ hơn 5 ngày (${postAgeDays.toFixed(1)} ngày từ ${new Date(storyData.publishedDate).toISOString()}): ${sourceUrl}`);
+          throw new HttpException(`Bài viết quá cũ (> 5 ngày) đối với website tin tức`, HttpStatus.BAD_REQUEST);
+        }
       }
+
+      /** ZTTeam Gatekeeper: Lọc bỏ bài viết không phải News đối với website tin tức (như mv.imsb.info, imsb.info) */
+      const newsCheck = await this.aiService.ztteam_classifyIsNews(storyTitle, cleanContent, sourceUrl);
+      if (!newsCheck.isNews) {
+        this.logger.warn(`[NEWS GATEKEEPER] Bỏ qua bài viết không phải News (${newsCheck.reason}): ${sourceUrl} - "${storyTitle}"`);
+        throw new HttpException(`[BỎ QUA - KHÔNG PHẢI NEWS] ${newsCheck.reason}`, HttpStatus.BAD_REQUEST);
+      }
+      this.logger.log(`[NEWS GATEKEEPER] Xác nhận bài viết hợp lệ là News: "${storyTitle}" (${newsCheck.reason})`);
     }
 
     /** ZTTeam: Kiểm duyệt thể loại - Lọc bỏ bài tin tức không phải Story khi cào về website Story (như an.imsb.info) */

@@ -477,6 +477,125 @@ Return JSON strictly:
   }
 
   /**
+   * ZTTeam: Kiểm định thể loại bài viết dành riêng cho Website Tin Tức (imsb.info, mv.imsb.info).
+   * Phân loại chính xác:
+   * - NEWS (isNews: true): Tin tức an ninh, pháp đình, án mạng, truy bắt, tai nạn, cứu hộ, thảm họa, bão lũ.
+   * - NOT_NEWS (isNews: false): Câu chuyện động vật, show thực tế/Amanda Owen/nhà nông, nghị lực bệnh tật/ung thư/ghép tạng, drama võ sĩ/mạng xã hội, va chạm thể thao.
+   */
+  async ztteam_classifyIsNews(
+    title: string,
+    content?: string,
+    url?: string
+  ): Promise<{ isNews: boolean; reason: string }> {
+    const titleClean = (title || '').trim();
+    const titleLower = titleClean.toLowerCase();
+    const urlLower = (url || '').toLowerCase();
+
+    // 1. Stage 1: Fast Rule-Based Regex Filter (0ms)
+    const definiteNotNewsPatterns: Array<{ regex: RegExp; desc: string }> = [
+      { regex: /\b(?:amanda\s+owen|farmhouse|anty\s+john|yorkshire\s+farm|tinder\s+profile|dream\s+farmhouse)\b/i, desc: 'Show thực tế / Nhà nông / Đời tư Amanda Owen' },
+      { regex: /\b(?:shire\s+horse|sea\s+turtles?|herkules.*horse|beloved.*horse|farmer\s+rob.*horse)\b/i, desc: 'Tưởng niệm / Câu chuyện động vật' },
+      { regex: /\b(?:lung\s+transplant|florrie\s+bark|marcel\s+johnson|cancer\s+battle.*tiktok|tiktok\s+dad.*cancer)\b/i, desc: 'Câu chuyện nghị lực / Bệnh tật cá nhân' },
+      { regex: /\b(?:saba\s+lazishvili|merab\s+dvalishvili.*followers|instagram\s+followers?\s+after|wrestler.*viral\s+sensation)\b/i, desc: 'Drama võ sĩ MMA / Hiện tượng mạng' },
+      { regex: /\b(?:jesús\s+owono|jesús\s+de\s+miguel|on-field\s+collision|quitting\s+football|motocross\s+prodigy)\b/i, desc: 'Va chạm thể thao sân cỏ / Nghỉ thi đấu' },
+      { regex: /\b(?:izzy\s+neale.*jockey|jockey.*race\s+fall|apprentice\s+jockey)\b/i, desc: 'Tai nạn đua ngựa thể thao' },
+      { regex: /\b(?:humanoid\s+robot|wild\s+singalong|rock\s+legends\s+turn\s+southwest)\b/i, desc: 'Quảng bá công nghệ / Giải trí quirky' },
+      { regex: /\.hl$/i, desc: 'Bài viết chứa đuôi .hl lỗi' },
+    ];
+
+    for (const item of definiteNotNewsPatterns) {
+      if (item.regex.test(titleLower) || item.regex.test(urlLower)) {
+        this.logger.log(`[NEWS FILTER] Loại trừ bài không phải News theo quy tắc "${item.desc}": "${titleClean}"`);
+        return { isNews: false, reason: item.desc };
+      }
+    }
+
+    // 2. Stage 2: AI Classification via DeepSeek / Gemini / OpenAI
+    const settings = await this.getSettings();
+    if (!settings.openaiKey && !settings.deepseekKey && !settings.geminiKey) {
+      return { isNews: true, reason: 'Passed Stage 1 heuristic check (No AI key)' };
+    }
+
+    const systemPrompt = `You are a strict editorial gatekeeper for a US True Crime and Breaking News network.
+Classify whether the article is genuine NEWS or NOT_NEWS.
+
+CRITERIA:
+- NEWS (isNews: true):
+  * True crime, homicide, murders, assault, shootings, robbery, police investigations, arrests, trials, courtroom sentencing, prison/execution, death penalty.
+  * Accidents & disasters: Plane, helicopter, jet, car, boat, train crashes; structural collapses, explosion, fires.
+  * Emergency search & rescue operations, missing person searches, fraud/scam rings busted.
+  * Weather & natural disasters: Fatal/devastating storms, landslides, floods, earthquakes.
+  * Serious public safety incidents, official inquest findings.
+
+- NOT_NEWS (isNews: false):
+  * Animal / pet stories: Horse memorials, baby sea turtles, puppy/kitten rescue, animal tributes.
+  * Reality TV & celebrity lifestyle/renovations: Amanda Owen, Yorkshire Farm, farmhouse renovations, dating apps, marriage/divorce.
+  * Personal medical struggles / heartwarming recoveries without crime/disaster context: Lung transplants, Florrie Bark, TikTok cancer battles.
+  * Sports gossip, on-field sports collisions/injuries, athlete retirement drama: Soccer collisions, jockey race falls, goalkeeper quitting.
+  * Influencer / MMA drama & viral social media fame: Saba Lazishvili, wrestler viral sensation, follower counts.
+  * Technology PR, promotions, humanoid robots, or humorous quirky stories.
+  * Fictional moral stories / drama (e.g. "My son refused to pay for my funeral...").
+  * Affiliate content ending in .hl.
+
+Return JSON strictly:
+{
+  "isNews": boolean,
+  "reason": "brief reason under 8 words"
+}`;
+
+    const snippet = (content || '').substring(0, 1000).replace(/\s+/g, ' ').trim();
+    const userPrompt = `Title: ${titleClean}\nURL: ${url || 'N/A'}${snippet ? `\nSnippet: ${snippet}` : ''}`;
+
+    try {
+      if (settings.activeProvider === 'deepseek' && settings.deepseekKey) {
+        const OpenAI = require('openai').default;
+        const deepseek = new OpenAI({ apiKey: settings.deepseekKey, baseURL: 'https://api.deepseek.com' });
+        const res = await deepseek.chat.completions.create({
+          model: 'deepseek-chat',
+          response_format: { type: 'json_object' },
+          messages: [
+            { role: 'system', content: systemPrompt },
+            { role: 'user', content: userPrompt }
+          ],
+          temperature: 0.1,
+          max_tokens: 150
+        });
+        const json = this.ztteam_safeParseJson(res.choices[0]?.message?.content || '{}');
+        const isNews = json.isNews !== false;
+        return { isNews, reason: json.reason || (isNews ? 'Confirmed News' : 'Non-news rejected') };
+      } else if (settings.activeProvider === 'gemini' && settings.geminiKey) {
+        const text = await this.ztteam_callGeminiWithFallback(
+          settings.geminiKey,
+          `${systemPrompt}\n\n${userPrompt}`,
+          { jsonMode: true, temperature: 0.1, maxTokens: 150 }
+        );
+        const json = this.ztteam_safeParseJson(text);
+        const isNews = json.isNews !== false;
+        return { isNews, reason: json.reason || (isNews ? 'Confirmed News' : 'Non-news rejected') };
+      } else {
+        const OpenAI = require('openai').default;
+        const openai = new OpenAI({ apiKey: settings.openaiKey });
+        const res = await openai.chat.completions.create({
+          model: 'gpt-4o-mini',
+          response_format: { type: 'json_object' },
+          messages: [
+            { role: 'system', content: systemPrompt },
+            { role: 'user', content: userPrompt }
+          ],
+          temperature: 0.1,
+          max_tokens: 150
+        });
+        const json = this.ztteam_safeParseJson(res.choices[0]?.message?.content || '{}');
+        const isNews = json.isNews !== false;
+        return { isNews, reason: json.reason || (isNews ? 'Confirmed News' : 'Non-news rejected') };
+      }
+    } catch (err: any) {
+      this.logger.warn(`AI news classification error (${err.message}), fallback to true`);
+      return { isNews: true, reason: 'AI classification fallback pass' };
+    }
+  }
+
+  /**
    * Generate subtitles with precise timing synchronization.
    * Uses smart chunking (breaks on punctuation like commas and periods)
    * and calculates sentence durations using speech pause weights to match natural TTS audio timing.
