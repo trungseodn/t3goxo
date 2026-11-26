@@ -1,4 +1,5 @@
-import { ztteam_buildHookSlideshowArgs, ztteam_getHookArticleImageUrls } from './hook-slideshow';
+import sharp from 'sharp';
+import { ztteam_buildHookSlideshowArgs, ztteam_fitHookSlide, ztteam_getHookArticleImageUrls } from './hook-slideshow';
 
 describe('Hook article slideshow', () => {
   it('selects article images in order and skips duplicate sizes and decorative images', () => {
@@ -33,5 +34,38 @@ describe('Hook article slideshow', () => {
     const graph = args[args.indexOf('-filter_complex') + 1];
     expect(graph).not.toContain('xfade');
     expect(graph).toContain('d=330');
+  });
+
+  it.each([[1600, 500], [500, 1600], [900, 900], [360, 180]])(
+    'fits a %dx%d photo without distorting it or enlarging small photos',
+    async (width, height) => {
+      const input = await sharp({
+        create: { width, height, channels: 3, background: { r: 220, g: 145, b: 45 } },
+      }).png().toBuffer();
+      const { data, info } = await sharp(await ztteam_fitHookSlide(input)).removeAlpha().raw()
+        .toBuffer({ resolveWithObject: true });
+      expect([info.width, info.height]).toEqual([1080, 774]);
+      const isForeground = (x: number, y: number) => data[(y * info.width + x) * info.channels] === 220;
+      const foregroundWidth = Array.from({ length: info.width }, (_, x) => isForeground(x, 387))
+        .filter(Boolean).length;
+      const foregroundHeight = Array.from({ length: info.height }, (_, y) => isForeground(540, y))
+        .filter(Boolean).length;
+      expect(foregroundWidth).toBeGreaterThan(0);
+      expect(foregroundHeight).toBeGreaterThan(0);
+      expect(Math.abs(foregroundWidth - foregroundHeight * width / height)).toBeLessThanOrEqual(2);
+      expect(foregroundWidth).toBeLessThanOrEqual(Math.min(width, Math.floor(1080 / 1.07)));
+      expect(foregroundHeight).toBeLessThanOrEqual(Math.min(height, Math.floor(774 / 1.07)));
+    },
+  );
+
+  it('applies EXIF rotation before fitting the photo', async () => {
+    const input = await sharp({
+      create: { width: 640, height: 320, channels: 3, background: { r: 220, g: 145, b: 45 } },
+    }).jpeg().withMetadata({ orientation: 6 }).toBuffer();
+    const { data, info } = await sharp(await ztteam_fitHookSlide(input)).removeAlpha().raw()
+      .toBuffer({ resolveWithObject: true });
+    const red = (x: number, y: number) => data[(y * info.width + x) * info.channels];
+    expect(red(540, 120)).toBeGreaterThan(200);
+    expect(red(795, 387)).toBeLessThan(200);
   });
 });

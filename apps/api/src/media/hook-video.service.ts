@@ -11,7 +11,6 @@ import { exec } from 'child_process';
 import { randomInt } from 'node:crypto';
 import puppeteer from 'puppeteer';
 import axios from 'axios';
-import sharp from 'sharp';
 import { ztteam_prepareHookArticleSlides, ztteam_renderHookSlideshow } from './hook-slideshow';
 
 /**
@@ -1030,18 +1029,6 @@ export class ZTTeamHookVideoService {
         fs.mkdirSync(videosDir, { recursive: true });
       }
 
-      /** Chuẩn hóa ảnh nguồn sang PNG chuẩn bằng Sharp để đảm bảo FFmpeg -loop 1 không lỗi với AVIF/WebP */
-      let preparedSourcePath = sourceImagePath;
-      if (sourceImagePath) {
-        try {
-          const normalizedSourcePath = path.join(tempDir, 'normalized_source.png');
-          await sharp(sourceImagePath).png().toFile(normalizedSourcePath);
-          preparedSourcePath = normalizedSourcePath;
-        } catch (normErr: any) {
-          this.logger.warn(`Không thể chuyển đổi ảnh nguồn sang PNG chuẩn bằng Sharp, sử dụng file gốc: ${normErr?.message}`);
-        }
-      }
-
       const timestamp = Date.now();
       const outputFilename = `hook_reel_${imageId}_${timestamp}.mp4`;
       const outputVideoPath = path.join(videosDir, outputFilename);
@@ -1051,7 +1038,7 @@ export class ZTTeamHookVideoService {
         let articleSlides: string[] = [];
         try {
           articleSlides = await ztteam_prepareHookArticleSlides(
-            imageRecord.wp_post_url, imageRecord.wp_post_id, preparedSourcePath, slideDir,
+            imageRecord.wp_post_url, imageRecord.wp_post_id, sourceImagePath, slideDir,
           );
         } catch {
           this.logger.warn('Article slideshow images unavailable; using the Hook image.');
@@ -1059,13 +1046,13 @@ export class ZTTeamHookVideoService {
         let slideCount = 1;
         try {
           await ztteam_renderHookSlideshow(
-            [preparedSourcePath, ...articleSlides], overlayPngPath, audioPath, outputVideoPath, slideDir, duration,
+            [sourceImagePath, ...articleSlides], overlayPngPath, audioPath, outputVideoPath, slideDir, duration,
           );
           slideCount += articleSlides.length;
         } catch (error) {
           if (articleSlides.length === 0) throw error;
           this.logger.warn('Article slideshow render failed; retrying with the Hook image.');
-          await ztteam_renderHookSlideshow([preparedSourcePath], overlayPngPath, audioPath, outputVideoPath, slideDir, duration);
+          await ztteam_renderHookSlideshow([sourceImagePath], overlayPngPath, audioPath, outputVideoPath, slideDir, duration);
         }
         this.logger.log(`FFmpeg Hook render completed: ${outputFilename} (${slideCount} slides, ${duration}s)`);
       } finally {

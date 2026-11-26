@@ -9,6 +9,10 @@ import { load } from 'cheerio';
 import sharp from 'sharp';
 
 const execFileAsync = promisify(execFile);
+const HOOK_FRAME_WIDTH = 1080;
+const HOOK_FRAME_HEIGHT = 774;
+const SINGLE_SLIDE_ZOOM = 0.07;
+const HOOK_BACKGROUND = '#011114';
 const resolver = new Resolver({ timeout: 1500, tries: 1 });
 const nonPublic = new BlockList();
 for (const [network, bits] of [
@@ -110,8 +114,10 @@ export async function ztteam_prepareHookArticleSlides(
       const bytes = await download(url, 5_000_000, signal);
       const picture = sharp(bytes, { limitInputPixels: 24_000_000 });
       const metadata = await picture.metadata();
+      const width = metadata.width || 0;
+      const height = metadata.height || 0;
       if (!['jpeg', 'png', 'webp', 'heif'].includes(metadata.format || '')
-        || (metadata.width || 0) < 480 || (metadata.height || 0) < 300) continue;
+        || Math.max(width, height) < 480 || Math.min(width, height) < 300) continue;
       const signature = await fingerprint(bytes);
       if (seen.some(previous => similar(previous, signature))) continue;
       const filename = path.join(workDir, `article-slide-${slides.length}.png`);
@@ -125,16 +131,31 @@ export async function ztteam_prepareHookArticleSlides(
   return slides;
 }
 
+export async function ztteam_fitHookSlide(input: Buffer | string): Promise<Buffer> {
+  const photo = sharp(input, { limitInputPixels: 24_000_000 })
+    .rotate().flatten({ background: HOOK_BACKGROUND }).toColourspace('srgb');
+  // Leave room for the strongest zoom and for FFmpeg's crop rounding.
+  const safeWidth = Math.floor(HOOK_FRAME_WIDTH / (1 + SINGLE_SLIDE_ZOOM)) - 2;
+  const safeHeight = Math.floor(HOOK_FRAME_HEIGHT / (1 + SINGLE_SLIDE_ZOOM)) - 2;
+  const background = await photo.clone()
+    .resize(HOOK_FRAME_WIDTH, HOOK_FRAME_HEIGHT, { fit: 'cover' })
+    .blur(24).modulate({ brightness: 0.72 }).png().toBuffer();
+  const foreground = await photo
+    .resize(safeWidth, safeHeight, { fit: 'inside', withoutEnlargement: true })
+    .png().toBuffer();
+  return sharp(background).composite([{ input: foreground, gravity: 'centre' }]).png().toBuffer();
+}
+
 export function ztteam_buildHookSlideshowArgs(
   slides: readonly string[], overlay: string, audio: string, output: string, duration: number,
 ): string[] {
   const fps = 30;
   const fade = 0.45;
   const interval = duration / slides.length;
-  const zoom = slides.length > 1 ? 0.045 : 0.07;
+  const zoom = slides.length > 1 ? 0.045 : SINGLE_SLIDE_ZOOM;
   const filters = slides.map((_, i) => {
     const frames = Math.ceil((interval + (slides.length > 1 ? fade : 0)) * fps);
-    return `[${i}:v]setsar=1,scale=2160:1548:force_original_aspect_ratio=increase,crop=2160:1548,zoompan=z='1+${zoom}*on/${frames - 1}':x='iw/2-iw/zoom/2':y='ih/2-ih/zoom/2':d=${frames}:s=1080x774:fps=${fps},format=yuv420p,settb=AVTB[slide${i}]`;
+    return `[${i}:v]setsar=1,scale=${HOOK_FRAME_WIDTH * 2}:${HOOK_FRAME_HEIGHT * 2},zoompan=z='1+${zoom}*on/${frames - 1}':x='iw/2-iw/zoom/2':y='ih/2-ih/zoom/2':d=${frames}:s=${HOOK_FRAME_WIDTH}x${HOOK_FRAME_HEIGHT}:fps=${fps},format=yuv420p,settb=AVTB[slide${i}]`;
   });
   let top = 'slide0';
   for (let i = 1; i < slides.length; i++) {
@@ -143,7 +164,7 @@ export function ztteam_buildHookSlideshowArgs(
     top = next;
   }
   filters.push(
-    `[${top}]pad=1080:1920:0:0:color=0x011114[base]`,
+    `[${top}]pad=${HOOK_FRAME_WIDTH}:1920:0:0:color=0x${HOOK_BACKGROUND.slice(1)}[base]`,
     `[base][${slides.length}:v]overlay=0:0:format=auto,format=yuv420p[vout]`,
     `[${slides.length + 1}:a]asetpts=N/SR/TB,apad=whole_dur=${duration},atrim=duration=${duration},afade=t=in:st=0:d=0.4,afade=t=out:st=${duration - 2}:d=2,volume=0.85[aout]`,
   );
@@ -162,7 +183,13 @@ export async function ztteam_renderHookSlideshow(
   slides: readonly string[], overlay: string, audio: string, output: string, workDir: string, duration: number,
 ): Promise<void> {
   const temporaryVideo = path.join(workDir, 'rendered.mp4');
-  const args = ztteam_buildHookSlideshowArgs(slides, overlay, audio, temporaryVideo, duration);
+  const framedSlides: string[] = [];
+  for (const slide of slides) {
+    const filename = path.join(workDir, `framed-slide-${framedSlides.length}.png`);
+    await fs.writeFile(filename, await ztteam_fitHookSlide(slide));
+    framedSlides.push(filename);
+  }
+  const args = ztteam_buildHookSlideshowArgs(framedSlides, overlay, audio, temporaryVideo, duration);
   const command = process.platform === 'linux' ? 'nice' : 'ffmpeg';
   await execFileAsync(command, command === 'nice' ? ['-n', '15', 'ffmpeg', ...args] : args, {
     timeout: 150_000,
