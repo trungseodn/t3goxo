@@ -11,6 +11,7 @@ import { exec } from 'child_process';
 import puppeteer from 'puppeteer';
 import axios from 'axios';
 import sharp from 'sharp';
+import { ztteam_prepareHookArticleSlides, ztteam_renderHookSlideshow } from './hook-slideshow';
 
 /**
  * Danh sách 24 bộ màu Dark Seamless sang trọng, cao cấp cho Video Reel
@@ -1043,24 +1044,31 @@ export class ZTTeamHookVideoService {
       const timestamp = Date.now();
       const outputFilename = `hook_reel_${imageId}_${timestamp}.mp4`;
       const outputVideoPath = path.join(videosDir, outputFilename);
-      const duration = 10;
-
-      const ffmpegCmd = `nice -n 15 ffmpeg -threads 2 -y -loop 1 -t ${duration} -i "${preparedSourcePath}" -loop 1 -t ${duration} -i "${overlayPngPath}" -t ${duration} -i "${audioPath}" -filter_complex "[0:v]scale=1080:774:force_original_aspect_ratio=increase,crop=1080:774:(in_w-1080)/2:(in_h-774)/2,scale='1080*(1+0.035*t/${duration})':-1:eval=frame:flags=bicubic,crop=1080:774:(in_w-1080)/2:(in_h-774)/2[fg];color=c=#011114:s=1080x1920:d=${duration}[base];[base][fg]overlay=0:0[with_img];[with_img][1:v]overlay=0:0[vout];[2:a]atrim=0:${duration},asetpts=PTS-STARTPTS,afade=t=in:st=0:d=0.4,afade=t=out:st=${duration - 1.5}:d=1.5,volume=0.9[aout]" -map "[vout]" -map "[aout]" -c:v libx264 -crf 18 -preset fast -pix_fmt yuv420p -r 30 -b:v 8M -maxrate 12M -bufsize 16M -c:a aac -b:a 192k -t ${duration} "${outputVideoPath}"`;
-
-      await new Promise<void>((resolve, reject) => {
-        exec(ffmpegCmd, { maxBuffer: 1024 * 1024 * 30 }, (error, stdout, stderr) => {
-          if (error) {
-            const cleanStderr = (stderr || error.message || '').trim();
-            const lines = cleanStderr.split('\n').map(l => l.trim()).filter(l => l.length > 0 && !l.startsWith('ffmpeg version') && !l.startsWith('built with') && !l.startsWith('configuration:'));
-            const actualError = lines.slice(-3).join(' | ') || error.message;
-            this.logger.error(`FFmpeg render error: ${error.message}\n${cleanStderr}`);
-            reject(new Error(actualError));
-          } else {
-            this.logger.log(`FFmpeg render completed: ${outputFilename}`);
-            resolve();
-          }
-        });
-      });
+      const slideDir = await fs.promises.mkdtemp(path.join(tempDir, "slideshow-"));
+      try {
+        let articleSlides: string[] = [];
+        try {
+          articleSlides = await ztteam_prepareHookArticleSlides(
+            imageRecord.wp_post_url, imageRecord.wp_post_id, preparedSourcePath, slideDir,
+          );
+        } catch {
+          this.logger.warn('Article slideshow images unavailable; using the Hook image.');
+        }
+        let slideCount = 1;
+        try {
+          await ztteam_renderHookSlideshow(
+            [preparedSourcePath, ...articleSlides], overlayPngPath, audioPath, outputVideoPath, slideDir,
+          );
+          slideCount += articleSlides.length;
+        } catch (error) {
+          if (articleSlides.length === 0) throw error;
+          this.logger.warn('Article slideshow render failed; retrying with the Hook image.');
+          await ztteam_renderHookSlideshow([preparedSourcePath], overlayPngPath, audioPath, outputVideoPath, slideDir);
+        }
+        this.logger.log(`FFmpeg Hook render completed: ${outputFilename} (${slideCount} slides)`);
+      } finally {
+        await fs.promises.rm(slideDir, { recursive: true, force: true }).catch(() => {});
+      }
 
       const videoUrl = `/storage/videos/${outputFilename}`;
 
