@@ -8,6 +8,7 @@ import { ztteam_getVideosPath, ztteam_getImagesPath, ztteam_getSourceOriginalsPa
 import * as path from 'path';
 import * as fs from 'fs';
 import { exec } from 'child_process';
+import { randomInt } from 'node:crypto';
 import puppeteer from 'puppeteer';
 import axios from 'axios';
 import sharp from 'sharp';
@@ -1044,7 +1045,8 @@ export class ZTTeamHookVideoService {
       const timestamp = Date.now();
       const outputFilename = `hook_reel_${imageId}_${timestamp}.mp4`;
       const outputVideoPath = path.join(videosDir, outputFilename);
-      const slideDir = await fs.promises.mkdtemp(path.join(tempDir, "slideshow-"));
+      const duration = randomInt(10, 19);
+      const slideDir = await fs.promises.mkdtemp(path.join(tempDir, 'slideshow-'));
       try {
         let articleSlides: string[] = [];
         try {
@@ -1057,15 +1059,15 @@ export class ZTTeamHookVideoService {
         let slideCount = 1;
         try {
           await ztteam_renderHookSlideshow(
-            [preparedSourcePath, ...articleSlides], overlayPngPath, audioPath, outputVideoPath, slideDir,
+            [preparedSourcePath, ...articleSlides], overlayPngPath, audioPath, outputVideoPath, slideDir, duration,
           );
           slideCount += articleSlides.length;
         } catch (error) {
           if (articleSlides.length === 0) throw error;
           this.logger.warn('Article slideshow render failed; retrying with the Hook image.');
-          await ztteam_renderHookSlideshow([preparedSourcePath], overlayPngPath, audioPath, outputVideoPath, slideDir);
+          await ztteam_renderHookSlideshow([preparedSourcePath], overlayPngPath, audioPath, outputVideoPath, slideDir, duration);
         }
-        this.logger.log(`FFmpeg Hook render completed: ${outputFilename} (${slideCount} slides)`);
+        this.logger.log(`FFmpeg Hook render completed: ${outputFilename} (${slideCount} slides, ${duration}s)`);
       } finally {
         await fs.promises.rm(slideDir, { recursive: true, force: true }).catch(() => {});
       }

@@ -126,9 +126,8 @@ export async function ztteam_prepareHookArticleSlides(
 }
 
 export function ztteam_buildHookSlideshowArgs(
-  slides: readonly string[], overlay: string, audio: string, output: string,
+  slides: readonly string[], overlay: string, audio: string, output: string, duration: number,
 ): string[] {
-  const duration = 18;
   const fps = 30;
   const fade = 0.45;
   const interval = duration / slides.length;
@@ -146,7 +145,7 @@ export function ztteam_buildHookSlideshowArgs(
   filters.push(
     `[${top}]pad=1080:1920:0:0:color=0x011114[base]`,
     `[base][${slides.length}:v]overlay=0:0:format=auto,format=yuv420p[vout]`,
-    `[${slides.length + 1}:a]asetpts=N/SR/TB,apad=whole_dur=${duration},atrim=duration=${duration},afade=t=in:st=0:d=0.4,afade=t=out:st=16:d=2,volume=0.85[aout]`,
+    `[${slides.length + 1}:a]asetpts=N/SR/TB,apad=whole_dur=${duration},atrim=duration=${duration},afade=t=in:st=0:d=0.4,afade=t=out:st=${duration - 2}:d=2,volume=0.85[aout]`,
   );
   return [
     '-hide_banner', '-loglevel', 'error', '-y', '-filter_complex_threads', '2',
@@ -160,10 +159,10 @@ export function ztteam_buildHookSlideshowArgs(
 }
 
 export async function ztteam_renderHookSlideshow(
-  slides: readonly string[], overlay: string, audio: string, output: string, workDir: string,
+  slides: readonly string[], overlay: string, audio: string, output: string, workDir: string, duration: number,
 ): Promise<void> {
   const temporaryVideo = path.join(workDir, 'rendered.mp4');
-  const args = ztteam_buildHookSlideshowArgs(slides, overlay, audio, temporaryVideo);
+  const args = ztteam_buildHookSlideshowArgs(slides, overlay, audio, temporaryVideo, duration);
   const command = process.platform === 'linux' ? 'nice' : 'ffmpeg';
   await execFileAsync(command, command === 'nice' ? ['-n', '15', 'ffmpeg', ...args] : args, {
     timeout: 150_000,

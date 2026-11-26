@@ -18,19 +18,20 @@ describe('Hook article slideshow', () => {
       ]);
   });
 
-  it('crossfades the photos without animating the overlay', () => {
-    const args = ztteam_buildHookSlideshowArgs(['hook.png', 'article.png'], 'overlay.png', 'bgm.mp4', 'out.mp4');
+  it.each([10, 14, 18])('recalculates the crossfade and audio for a %ds video', duration => {
+    const args = ztteam_buildHookSlideshowArgs(['hook.png', 'article.png'], 'overlay.png', 'bgm.mp4', 'out.mp4', duration);
     const graph = args[args.indexOf('-filter_complex') + 1];
-    expect(graph).toContain('xfade=transition=fade:duration=0.45:offset=9');
+    expect(graph).toContain(`xfade=transition=fade:duration=0.45:offset=${duration / 2}`);
     expect(graph).toContain('[base][2:v]overlay=0:0');
-    expect(graph).toContain('asetpts=N/SR/TB,apad=whole_dur=18,atrim=duration=18');
-    expect(args.slice(-3)).toEqual(['-t', '18', 'out.mp4']);
+    expect(graph).toContain(`asetpts=N/SR/TB,apad=whole_dur=${duration},atrim=duration=${duration}`);
+    expect(graph).toContain(`afade=t=out:st=${duration - 2}:d=2`);
+    expect(args.slice(-3)).toEqual(['-t', String(duration), 'out.mp4']);
   });
 
   it('renders a single Hook image without a crossfade when there are no article photos', () => {
-    const args = ztteam_buildHookSlideshowArgs(['hook.png'], 'overlay.png', 'bgm.mp4', 'out.mp4');
+    const args = ztteam_buildHookSlideshowArgs(['hook.png'], 'overlay.png', 'bgm.mp4', 'out.mp4', 11);
     const graph = args[args.indexOf('-filter_complex') + 1];
     expect(graph).not.toContain('xfade');
-    expect(graph).toContain('d=540');
+    expect(graph).toContain('d=330');
   });
 });
