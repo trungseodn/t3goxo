@@ -23,6 +23,7 @@ describe('Hook article slideshow', () => {
     const graph = args[args.indexOf('-filter_complex') + 1];
     expect(graph).toContain('xfade=transition=fade:duration=0.45:offset=9');
     expect(graph).toContain('[base][2:v]overlay=0:0');
+    expect(graph).toContain('asetpts=N/SR/TB,apad=whole_dur=18,atrim=duration=18');
     expect(args.slice(-3)).toEqual(['-t', '18', 'out.mp4']);
   });
 

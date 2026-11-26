@@ -146,7 +146,7 @@ export function ztteam_buildHookSlideshowArgs(
   filters.push(
     `[${top}]pad=1080:1920:0:0:color=0x011114[base]`,
     `[base][${slides.length}:v]overlay=0:0:format=auto,format=yuv420p[vout]`,
-    `[${slides.length + 1}:a]atrim=0:${duration},asetpts=PTS-STARTPTS,afade=t=in:st=0:d=0.4,afade=t=out:st=16:d=2,volume=0.85[aout]`,
+    `[${slides.length + 1}:a]asetpts=N/SR/TB,apad=whole_dur=${duration},atrim=duration=${duration},afade=t=in:st=0:d=0.4,afade=t=out:st=16:d=2,volume=0.85[aout]`,
   );
   return [
     '-hide_banner', '-loglevel', 'error', '-y', '-filter_complex_threads', '2',
