@@ -8,6 +8,7 @@ import * as path from 'path';
 import { ztteam_getReelsPath, ztteam_getImagesPath, ztteam_getStorageRoot } from '../common/ztteam_storage.util';
 import { TelegramService, ztteam_extractErrorMessage } from '../telegram/telegram.service';
 import { ztteam_getNewsComment } from '../common/ztteam_news_comment.util';
+import { ztteam_getDueFixedPublishSlot } from './publisher-schedule';
 
 /**
  * ZTTeam: Kho Mồi Kích Hoạt Đa Dạng (Dynamic Viral Hook Comments)
@@ -167,6 +168,7 @@ export class ZTTeamPublisherCron {
           where: {
             page_id: pageId,
             is_posted: true,
+            posted_at: { not: null },
           },
           orderBy: { posted_at: 'desc' }
         });
@@ -174,6 +176,7 @@ export class ZTTeamPublisherCron {
           where: {
             page_id: pageId,
             is_posted: true,
+            posted_at: { not: null },
           },
           orderBy: { posted_at: 'desc' }
         });
@@ -227,52 +230,13 @@ export class ZTTeamPublisherCron {
         let slotDiffMinutes = 0;
 
         if (schedule_mode === 'fixed') {
-          if (schedule_fixed_times && Array.isArray(schedule_fixed_times) && schedule_fixed_times.length > 0) {
-            /** Luôn tính giờ và phút theo múi giờ chuẩn Việt Nam (Asia/Ho_Chi_Minh) */
-            const vnFormatter = new Intl.DateTimeFormat('en-US', {
-              timeZone: 'Asia/Ho_Chi_Minh',
-              year: 'numeric',
-              month: 'numeric',
-              day: 'numeric',
-              hour: 'numeric',
-              minute: 'numeric',
-              hour12: false,
-            });
-            const parts = vnFormatter.formatToParts(now);
-            const vnH = parseInt(parts.find(p => p.type === 'hour')?.value || '0', 10);
-            const vnM = parseInt(parts.find(p => p.type === 'minute')?.value || '0', 10);
-            const vnYear = parseInt(parts.find(p => p.type === 'year')?.value || '2026', 10);
-            const vnMonth = parseInt(parts.find(p => p.type === 'month')?.value || '1', 10) - 1;
-            const vnDay = parseInt(parts.find(p => p.type === 'day')?.value || '1', 10);
-
-            const sortedTimes = [...(schedule_fixed_times as string[])].sort();
-
-            for (const time of sortedTimes) {
-              const [h, m] = time.split(':').map(Number);
-              const slotTimeMs = Date.UTC(vnYear, vnMonth, vnDay, h - 7, m, 0, 0);
-              const diffFromSlotMinutes = Math.floor((now.getTime() - slotTimeMs) / 60000);
-
-              /** ZTTeam: Mở rộng khung giờ từ thời điểm slot đến +45 phút */
-              if (diffFromSlotMinutes >= 0 && diffFromSlotMinutes < 45) {
-                /** Nếu đã có bài đăng từ thời điểm (slotTime - 5 phút) đến nay -> Khung giờ này đã được xử lý */
-                if (lastPostTime && lastPostTime.getTime() >= (slotTimeMs - 5 * 60 * 1000)) {
-                  this.logger.log(`Page ${page.name}: Slot ${time} already served (posted at ${lastPostTime.toISOString()}). Skipping.`);
-                  continue;
-                }
-
-                /** Đảm bảo khoảng cách an toàn tối thiểu giữa 2 bài đăng bất kỳ trên cùng 1 Page (ít nhất 5 phút) */
-                if (diffMinutesFromLastPost < 5) {
-                  this.logger.log(`Page ${page.name}: Vừa đăng bài cách đây ${diffMinutesFromLastPost}m. Chờ giãn cách an toàn.`);
-                  break;
-                }
-
-                shouldPublish = true;
-                isFixedScheduleActive = true;
-                activeSlotTimeMs = slotTimeMs;
-                slotDiffMinutes = diffFromSlotMinutes;
-                break;
-              }
-            }
+          const scheduleTimes = Array.isArray(schedule_fixed_times) ? schedule_fixed_times : [];
+          const dueSlotMs = ztteam_getDueFixedPublishSlot(scheduleTimes, now, lastPostTime);
+          if (dueSlotMs !== null) {
+            shouldPublish = true;
+            isFixedScheduleActive = true;
+            activeSlotTimeMs = dueSlotMs;
+            slotDiffMinutes = Math.floor((now.getTime() - dueSlotMs) / 60000);
           }
         } else {
           /** immediate / gap mode */
