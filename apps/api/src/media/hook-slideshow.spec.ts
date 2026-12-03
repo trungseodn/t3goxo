@@ -37,7 +37,7 @@ describe('Hook article slideshow', () => {
   });
 
   it.each([[1600, 500], [500, 1600], [900, 900], [360, 180]])(
-    'fits a %dx%d photo without distorting it or enlarging small photos',
+    'fits a %dx%d photo without distorting it, enlarging small photos at most 3x',
     async (width, height) => {
       const input = await sharp({
         create: { width, height, channels: 3, background: { r: 220, g: 145, b: 45 } },
@@ -53,8 +53,8 @@ describe('Hook article slideshow', () => {
       expect(foregroundWidth).toBeGreaterThan(0);
       expect(foregroundHeight).toBeGreaterThan(0);
       expect(Math.abs(foregroundWidth - foregroundHeight * width / height)).toBeLessThanOrEqual(2);
-      expect(foregroundWidth).toBeLessThanOrEqual(Math.min(width, Math.floor(1080 / 1.07)));
-      expect(foregroundHeight).toBeLessThanOrEqual(Math.min(height, Math.floor(774 / 1.07)));
+      expect(foregroundWidth).toBeLessThanOrEqual(Math.min(width * 3, Math.floor(1080 / 1.07)));
+      expect(foregroundHeight).toBeLessThanOrEqual(Math.min(height * 3, Math.floor(774 / 1.07)));
     },
   );
 

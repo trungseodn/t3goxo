@@ -34,11 +34,10 @@ export class ZTTeamLinkViewTrackerCron {
     this.isRunning = true;
 
     try {
-      /** 1. Lọc tất cả Fanpage đang bật chế độ gắn link theo mốc view */
+      /** 1. Lọc tất cả Fanpage đang hoạt động để cập nhật lượt xem */
       const pages = await this.prisma.ztteam_pages.findMany({
         where: {
           is_active: true,
-          link_mode: 'view_threshold',
         },
         include: { fb_account: true },
       });
@@ -47,6 +46,9 @@ export class ZTTeamLinkViewTrackerCron {
         return;
       }
 
+      /** Mỗi giờ một lần, quét cả page không còn bài chờ gắn link để cập nhật view cho bộ chọn bài thông minh */
+      const refreshAllPages = new Date().getMinutes() < 5;
+      const sevenDaysAgo = new Date(Date.now() - 7 * 24 * 60 * 60 * 1000);
       const fortyEightHoursAgo = new Date(Date.now() - 48 * 60 * 60 * 1000);
 
       for (let i = 0; i < pages.length; i++) {
@@ -80,7 +82,7 @@ export class ZTTeamLinkViewTrackerCron {
         ]);
 
         const totalPending = pendingReels.length + pendingImages.length;
-        if (totalPending === 0) {
+        if (totalPending === 0 && !refreshAllPages) {
           continue;
         }
 
@@ -115,6 +117,29 @@ export class ZTTeamLinkViewTrackerCron {
           this.logger.warn(`[LinkTracker] Lỗi lấy batch video views cho Page ${page.name}: ${vidErr.response?.data?.error?.message || vidErr.message}`);
         }
 
+        /** Bài đã gắn link vẫn phải được cập nhật view, nếu không sẽ bỏ sót bài lên đề xuất muộn */
+        if (Object.keys(videoViewsMap).length > 0) {
+          const injectedImages = await this.prisma.ztteam_images.findMany({
+            where: {
+              page_id: page.id,
+              is_posted: true,
+              link_injected: true,
+              fb_post_id: { not: null },
+              posted_at: { gte: sevenDaysAgo },
+            },
+            select: { id: true, fb_post_id: true, current_views: true },
+          });
+          for (const post of injectedImages) {
+            const views = videoViewsMap[post.fb_post_id!] || videoViewsMap[post.fb_post_id!.split('_')[1]] || 0;
+            if (views > post.current_views) {
+              await this.prisma.ztteam_images.update({
+                where: { id: post.id },
+                data: { current_views: views, last_view_checked_at: new Date() },
+              });
+            }
+          }
+        }
+
         const threshold = page.link_view_threshold || 1000;
         const fallbackHours = page.link_fallback_after_hours !== undefined ? page.link_fallback_after_hours : 12;
         const targetPlacement = (page.link_target_placement as any) || 'comment';
@@ -137,7 +162,7 @@ export class ZTTeamLinkViewTrackerCron {
           const isViewReached = views >= threshold;
           const isFallbackReached = fallbackHours > 0 && hoursSincePosted >= fallbackHours;
 
-          if (isViewReached || isFallbackReached) {
+          if ((isViewReached || isFallbackReached) && page.link_mode === 'view_threshold') {
             this.logger.log(
               `[LinkTracker] 🎯 KÍCH HOẠT GẮN LINK cho Reel "${reel.wp_post_title}" (ID: ${postId}) trên Page "${page.name}": Views = ${views}/${threshold}, Giờ đăng = ${hoursSincePosted.toFixed(1)}h (Fallback: ${isFallbackReached})`
             );
@@ -190,7 +215,7 @@ export class ZTTeamLinkViewTrackerCron {
           const isViewReached = views >= threshold;
           const isFallbackReached = fallbackHours > 0 && hoursSincePosted >= fallbackHours;
 
-          if (isViewReached || isFallbackReached) {
+          if ((isViewReached || isFallbackReached) && page.link_mode === 'view_threshold') {
             this.logger.log(
               `[LinkTracker] 🎯 KÍCH HOẠT GẮN LINK cho Ảnh "${img.wp_post_title}" (ID: ${postId}) trên Page "${page.name}": Views = ${views}/${threshold}, Giờ đăng = ${hoursSincePosted.toFixed(1)}h (Fallback: ${isFallbackReached})`
             );

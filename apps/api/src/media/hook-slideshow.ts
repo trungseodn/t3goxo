@@ -140,8 +140,13 @@ export async function ztteam_fitHookSlide(input: Buffer | string): Promise<Buffe
   const background = await photo.clone()
     .resize(HOOK_FRAME_WIDTH, HOOK_FRAME_HEIGHT, { fit: 'cover' })
     .blur(24).modulate({ brightness: 0.72 }).png().toBuffer();
+  // Small sources must still fill the frame, but beyond 3x they turn into visible blocks.
+  const metadata = await sharp(input).metadata();
+  const swapped = (metadata.orientation || 1) >= 5;
+  const width = (swapped ? metadata.height : metadata.width) || safeWidth;
+  const height = (swapped ? metadata.width : metadata.height) || safeHeight;
   const foreground = await photo
-    .resize(safeWidth, safeHeight, { fit: 'inside', withoutEnlargement: true })
+    .resize(Math.min(safeWidth, width * 3), Math.min(safeHeight, height * 3), { fit: 'inside' })
     .png().toBuffer();
   return sharp(background).composite([{ input: foreground, gravity: 'centre' }]).png().toBuffer();
 }
@@ -192,7 +197,8 @@ export async function ztteam_renderHookSlideshow(
   const args = ztteam_buildHookSlideshowArgs(framedSlides, overlay, audio, temporaryVideo, duration);
   const command = process.platform === 'linux' ? 'nice' : 'ffmpeg';
   await execFileAsync(command, command === 'nice' ? ['-n', '15', 'ffmpeg', ...args] : args, {
-    timeout: 150_000,
+    // The shared VPS is often overloaded; 150s killed valid renders.
+    timeout: 480_000,
     maxBuffer: 1024 * 1024,
   });
   await fs.rename(temporaryVideo, output);

@@ -5,6 +5,7 @@ import { TelegramService } from '../telegram/telegram.service';
 import { ZTTeamAIService } from '../ai/ai.service';
 import { ZTTeamStoryTestService } from '../story-test/story-test.service';
 import { firstValueFrom } from 'rxjs';
+import { ztteam_getGoldenTimesVN, ztteam_getStaggerOffsetMinutes, ztteam_addMinutesToTime } from '../render/publisher-schedule';
 
 @Injectable()
 export class ZTTeamFacebookService {
@@ -1160,7 +1161,7 @@ export class ZTTeamFacebookService {
   ) {
     const {
       pageIds,
-      postsPerDay = 4,
+      postsPerDay = 2,
       customTimes,
       postFormat,
       videoEngine,
@@ -1191,46 +1192,20 @@ export class ZTTeamFacebookService {
       throw new BadRequestException('Không tìm thấy Fanpage hợp lệ');
     }
 
-    /** Xác định danh sách khung giờ vàng gốc theo số lượng bài/ngày */
+    /** Xác định danh sách khung giờ vàng gốc theo số lượng bài/ngày (giờ VN, quy đổi từ giờ cao điểm Mỹ) */
     let BASE_GOLDEN_TIMES: string[] = [];
     if (customTimes && Array.isArray(customTimes) && customTimes.length > 0) {
       BASE_GOLDEN_TIMES = customTimes;
     } else {
-      switch (Number(postsPerDay)) {
-        case 2:
-          BASE_GOLDEN_TIMES = ['11:30', '20:00'];
-          break;
-        case 3:
-          BASE_GOLDEN_TIMES = ['08:00', '13:00', '19:30'];
-          break;
-        case 5:
-          BASE_GOLDEN_TIMES = ['05:00', '09:30', '13:30', '17:30', '21:00'];
-          break;
-        case 6:
-          BASE_GOLDEN_TIMES = ['05:00', '08:30', '11:30', '14:30', '17:30', '20:30'];
-          break;
-        case 4:
-        default:
-          BASE_GOLDEN_TIMES = ['05:00', '11:30', '16:30', '20:00'];
-          break;
-      }
+      BASE_GOLDEN_TIMES = ztteam_getGoldenTimesVN(Number(postsPerDay));
     }
-
-    /** Hàm cộng dồn số phút vào mốc giờ chuẩn */
-    const addMinutesToTime = (baseTime: string, addMins: number): string => {
-      const [h, m] = baseTime.split(':').map(Number);
-      const total = h * 60 + m + addMins;
-      const newH = Math.floor(total / 60) % 24;
-      const newM = total % 60;
-      return `${String(newH).padStart(2, '0')}:${String(newM).padStart(2, '0')}`;
-    };
 
     const results: any[] = [];
     for (let i = 0; i < pages.length; i++) {
       const page = pages[i];
-      /** Mỗi page lệch nhau đúng 2 phút (Page 0: +0p, Page 1: +2p, Page 2: +4p,...) */
-      const offsetMinutes = i * 2;
-      const staggeredTimes = BASE_GOLDEN_TIMES.map(t => addMinutesToTime(t, offsetMinutes));
+      /** Mỗi page lệch 2 phút, quay vòng trong cửa sổ 120 phút để vẫn nằm trong giờ cao điểm */
+      const offsetMinutes = ztteam_getStaggerOffsetMinutes(i);
+      const staggeredTimes = BASE_GOLDEN_TIMES.map(t => ztteam_addMinutesToTime(t, offsetMinutes));
 
       const updateData: any = {
         schedule_mode: 'fixed',

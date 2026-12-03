@@ -106,6 +106,13 @@ export class ZTTeamRenderCron implements OnApplicationBootstrap {
 
       for (const img of pendingImages) {
         try {
+          /** ZTTeam: Bài có thể đã được crawler render xong trong lúc cron xử lý bài trước */
+          const latest = await this.prisma.ztteam_images.findUnique({
+            where: { id: img.id },
+            select: { video_status: true },
+          });
+          if (latest?.video_status !== 'PENDING') continue;
+
           const res = await this.hookVideoService.ztteam_renderHookVideo(img.id, { forceRegenHook: true });
           if (res.success) {
             this.logger.log(`[Auto Hook Video Worker] Render thành công video cho bài ${img.id} (Page: ${img.page?.name || 'Manual Studio'}): ${res.videoUrl}`);

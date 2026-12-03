@@ -40,3 +40,41 @@ export function ztteam_getDueFixedPublishSlot(
 
   return latestSlotMs;
 }
+
+/** ZTTeam: Số bài tối đa mỗi page trong 24h (override bằng env ZTTEAM_MAX_POSTS_PER_PAGE_PER_DAY). */
+export const ZTTEAM_MAX_POSTS_PER_PAGE_PER_DAY = Math.max(
+  1,
+  Number(process.env.ZTTEAM_MAX_POSTS_PER_PAGE_PER_DAY) || 2,
+);
+
+/**
+ * ZTTeam: Khung giờ vàng theo giờ Việt Nam (UTC+7), quy đổi từ giờ cao điểm Mỹ (New York, EST = VN - 12h):
+ * - 20:00 VN = 08:00 NY (sáng, đi làm)
+ * - 00:30 VN = 12:30 NY (trưa)
+ * - 08:00 VN = 20:00 NY (tối, cao điểm nhất)
+ */
+export function ztteam_getGoldenTimesVN(postsPerDay: number): string[] {
+  switch (Number(postsPerDay)) {
+    case 1:
+      return ['08:00'];
+    case 3:
+      return ['20:00', '00:30', '08:00'];
+    case 2:
+    default:
+      return ['00:30', '08:00'];
+  }
+}
+
+/**
+ * ZTTeam: Độ lệch phút cho page thứ i khi rải lịch. Mỗi page +2 phút, quay vòng trong cửa sổ 120 phút
+ * để mọi page vẫn nằm trong giờ cao điểm; tối đa ~3 page/phút = đúng công suất dispatcher (3 page/chu kỳ).
+ */
+export function ztteam_getStaggerOffsetMinutes(index: number): number {
+  return (index * 2) % 120;
+}
+
+export function ztteam_addMinutesToTime(baseTime: string, addMins: number): string {
+  const [h, m] = baseTime.split(':').map(Number);
+  const total = (((h * 60 + m + addMins) % 1440) + 1440) % 1440;
+  return `${String(Math.floor(total / 60)).padStart(2, '0')}:${String(total % 60).padStart(2, '0')}`;
+}

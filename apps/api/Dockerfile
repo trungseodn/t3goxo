@@ -29,18 +29,13 @@ RUN apt-get update && apt-get install -y \
     && curl -fsSL https://deno.land/x/install/install.sh | sh \
     && mv /root/.deno/bin/deno /usr/local/bin/deno \
     && chmod a+rx /usr/local/bin/deno \
-    && mkdir -p /usr/share/fonts/truetype/google \
-    && wget -q -O /usr/share/fonts/truetype/google/Montserrat-Bold.ttf "https://raw.githubusercontent.com/google/fonts/main/ofl/montserrat/static/Montserrat-Bold.ttf" || true \
-    && wget -q -O /usr/share/fonts/truetype/google/Montserrat-SemiBold.ttf "https://raw.githubusercontent.com/google/fonts/main/ofl/montserrat/static/Montserrat-SemiBold.ttf" || true \
-    && wget -q -O /usr/share/fonts/truetype/google/Montserrat-Regular.ttf "https://raw.githubusercontent.com/google/fonts/main/ofl/montserrat/static/Montserrat-Regular.ttf" || true \
-    && wget -q -O /usr/share/fonts/truetype/google/PlusJakartaSans-Bold.ttf "https://raw.githubusercontent.com/google/fonts/main/ofl/plusjakartasans/static/PlusJakartaSans-Bold.ttf" || true \
-    && wget -q -O /usr/share/fonts/truetype/google/PlusJakartaSans-SemiBold.ttf "https://raw.githubusercontent.com/google/fonts/main/ofl/plusjakartasans/static/PlusJakartaSans-SemiBold.ttf" || true \
-    && wget -q -O /usr/share/fonts/truetype/google/PlusJakartaSans-Regular.ttf "https://raw.githubusercontent.com/google/fonts/main/ofl/plusjakartasans/static/PlusJakartaSans-Regular.ttf" || true \
-    && wget -q -O /usr/share/fonts/truetype/google/Inter-Bold.ttf "https://raw.githubusercontent.com/google/fonts/main/ofl/inter/static/Inter_24pt-Bold.ttf" || true \
-    && wget -q -O /usr/share/fonts/truetype/google/Inter-Regular.ttf "https://raw.githubusercontent.com/google/fonts/main/ofl/inter/static/Inter_24pt-Regular.ttf" || true \
     && echo '<?xml version="1.0"?><!DOCTYPE fontconfig SYSTEM "fonts.dtd"><fontconfig><match target="pattern"><test qual="any" name="family"><string>sans-serif</string></test><edit name="family" mode="prepend" binding="strong"><string>Montserrat</string><string>Plus Jakarta Sans</string><string>Inter</string><string>Noto Sans</string><string>Roboto</string><string>DejaVu Sans</string></edit></match><match target="pattern"><test qual="any" name="family"><string>Liberation Sans</string></test><edit name="family" mode="assign" binding="strong"><string>Noto Sans</string></edit></match></fontconfig>' > /etc/fonts/local.conf \
     && fc-cache -fv \
     && rm -rf /var/lib/apt/lists/*
+
+# Font cho video Hook nằm sẵn trong repo, không phụ thuộc mạng lúc build/render
+COPY apps/api/assets/fonts/ /usr/share/fonts/truetype/ztteam/
+RUN fc-cache -f && fc-list | grep -q Montserrat && fc-list | grep -q "Barlow Condensed"
 
 # Set Puppeteer executable path to the installed chromium
 ENV PUPPETEER_EXECUTABLE_PATH=/usr/bin/chromium

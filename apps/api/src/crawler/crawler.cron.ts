@@ -7,6 +7,7 @@ import { ZTTeamWordpressService } from '../wordpress/wordpress.service';
 import { ZTTeamCrawlerService } from './crawler.service';
 import Parser from 'rss-parser';
 import { TelegramService, ztteam_extractErrorMessage } from '../telegram/telegram.service';
+import { ztteam_isDedupeSite } from './duplicate-story';
 import { ztteam_isNewsSite } from '../common/ztteam_site_type.util';
 
 @Injectable()
@@ -259,6 +260,27 @@ export class ZTTeamCrawlerCron implements OnApplicationBootstrap {
     });
     const isNewsSite = ztteam_isNewsSite(targetSiteObj?.wp_url);
 
+    /** Website bật chống trùng: link đã xử lý ở bất kỳ nguồn nào của cùng website đều được coi là đã cào */
+    let historySourceIds: string[] = [source.id];
+    if (ztteam_isDedupeSite(targetSiteObj?.wp_url)) {
+      const siblings = await this.prisma.ztteam_crawl_sources.findMany({
+        where: { target_site_id: source.target_site_id },
+        select: { id: true },
+      });
+      historySourceIds = siblings.map(sibling => sibling.id);
+    }
+    const isUrlProcessed = async (url: string): Promise<boolean> => {
+      const processed = await this.prisma.ztteam_crawl_history.findFirst({
+        where: {
+          source_id: { in: historySourceIds },
+          url,
+          OR: [{ status: 'SUCCESS' }, { status: { startsWith: 'SKIPPED' } }, { status: 'FAILED' }],
+        },
+        select: { id: true },
+      });
+      return processed !== null;
+    };
+
     /** Cấu hình số trang cào sâu tối đa: Mặc định 50 trang, tối đa 500 trang */
     let configuredMaxPages = 50;
     try {
@@ -297,17 +319,7 @@ export class ZTTeamCrawlerCron implements OnApplicationBootstrap {
       /** Kiểm tra lịch sử xem bài nào trên trang này CHƯA được cào */
       const unCrawledOnThisPage: string[] = [];
       for (const url of pageArticles) {
-        const history = await this.prisma.ztteam_crawl_history.findUnique({
-          where: { source_id_url: { source_id: source.id, url } }
-        });
-
-        const isAlreadyProcessed = history && (
-          history.status === 'SUCCESS' ||
-          history.status.startsWith('SKIPPED') ||
-          history.status === 'FAILED'
-        );
-
-        if (!isAlreadyProcessed) {
+        if (!(await isUrlProcessed(url))) {
           unCrawledOnThisPage.push(url);
         }
       }
@@ -366,11 +378,7 @@ export class ZTTeamCrawlerCron implements OnApplicationBootstrap {
 
       try {
         /** Check history: Skip already successful, permanently skipped, or previously failed articles */
-        const history = await this.prisma.ztteam_crawl_history.findUnique({
-          where: { source_id_url: { source_id: source.id, url } }
-        });
-
-        if (history && (history.status === 'SUCCESS' || history.status.startsWith('SKIPPED') || history.status === 'FAILED')) {
+        if (await isUrlProcessed(url)) {
           continue;
         }
 
@@ -419,6 +427,18 @@ export class ZTTeamCrawlerCron implements OnApplicationBootstrap {
             });
           } catch (e) {}
           continue; /** Chuyển sang URL tiếp theo, không gửi cảnh báo lỗi Telegram */
+        }
+
+        if (err.message?.includes('[BỎ QUA - BÀI TRÙNG]')) {
+          this.logger.log(`${err.message}: ${url}`);
+          try {
+            await this.prisma.ztteam_crawl_history.upsert({
+              where: { source_id_url: { source_id: source.id, url } },
+              create: { source_id: source.id, url, status: 'SKIPPED_DUPLICATE' },
+              update: { status: 'SKIPPED_DUPLICATE' }
+            });
+          } catch (e) {}
+          continue;
         }
 
         /** ZTTeam: Kiểm tra nếu bài viết bị bỏ qua do KHÔNG PHẢI NEWS đối với website tin tức (imsb.info, mv.imsb.info) */

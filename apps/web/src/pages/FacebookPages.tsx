@@ -679,7 +679,7 @@ export default function FacebookPages() {
   const [bulkPostFormat, setBulkPostFormat] = useState<'reel' | 'image' | 'mixed'>('reel');
   const [bulkVideoEngine, setBulkVideoEngine] = useState<'hook_image' | 'text_story' | 'muse'>('hook_image');
   const [bulkDefaultBgm, setBulkDefaultBgm] = useState<string>('');
-  const [bulkPostsPerDay, setBulkPostsPerDay] = useState<number>(4);
+  const [bulkPostsPerDay, setBulkPostsPerDay] = useState<number>(2);
   const [bulkAutoPublish, setBulkAutoPublish] = useState<boolean>(true);
   const [bulkBgmList, setBulkBgmList] = useState<any[]>([]);
   const [bulkLinkMode, setBulkLinkMode] = useState<'instant' | 'view_threshold' | 'disabled'>('view_threshold');
@@ -2051,13 +2051,10 @@ export default function FacebookPages() {
                 </div>
 
                 {/** Bộ chọn nhanh số bài/ngày */}
-                <div className="grid grid-cols-2 sm:grid-cols-5 gap-2">
+                <div className="grid grid-cols-2 gap-2">
                   {[
-                    { count: 2, label: '2 bài / ngày', desc: '11:30, 20:00' },
-                    { count: 3, label: '3 bài / ngày', desc: '08:00, 13:00, 19:30' },
-                    { count: 4, label: '4 bài / ngày', desc: '05:00, 11:30, 16:30, 20:00' },
-                    { count: 5, label: '5 bài / ngày', desc: '05:00, 09:30, 13:30, 17:30, 21:00' },
-                    { count: 6, label: '6 bài / ngày', desc: '05:00, 08:30, 11:30, 14:30...' },
+                    { count: 1, label: '1 bài / ngày', desc: '08:00 (20:00 Mỹ)' },
+                    { count: 2, label: '2 bài / ngày', desc: '00:30, 08:00 (trưa + tối Mỹ)' },
                   ].map(pkg => (
                     <button
                       key={pkg.count}
@@ -2083,20 +2080,11 @@ export default function FacebookPages() {
                 <div className="border border-slate-700/60 rounded-2xl overflow-hidden mt-3">
                   <div className="p-2.5 bg-slate-800/60 font-bold text-slate-300 text-[11px] border-b border-slate-700/60 flex items-center justify-between">
                     <span>Xem Trước Phân Bổ Giờ Cho {selectedPageIds.length} Page Đang Chọn:</span>
-                    <span className="text-[10px] text-cyan-400 font-mono">Gói {bulkPostsPerDay} bài/ngày (+2p/page)</span>
+                    <span className="text-[10px] text-cyan-400 font-mono">Gói {bulkPostsPerDay} bài/ngày (+2p/page, vòng 120p)</span>
                   </div>
                   <div className="divide-y divide-slate-800/70 text-[11px] max-h-48 overflow-y-auto">
                     {(() => {
-                      const getTimes = (cnt: number) => {
-                        switch (cnt) {
-                          case 2: return ['11:30', '20:00'];
-                          case 3: return ['08:00', '13:00', '19:30'];
-                          case 5: return ['05:00', '09:30', '13:30', '17:30', '21:00'];
-                          case 6: return ['05:00', '08:30', '11:30', '14:30', '17:30', '20:30'];
-                          case 4:
-                          default: return ['05:00', '11:30', '16:30', '20:00'];
-                        }
-                      };
+                      const getTimes = (cnt: number) => (cnt === 1 ? ['08:00'] : ['00:30', '08:00']);
                       const base = getTimes(bulkPostsPerDay);
                       const addMins = (t: string, m: number) => {
                         const [hh, mm] = t.split(':').map(Number);
@@ -2109,7 +2097,7 @@ export default function FacebookPages() {
                       return selectedPageIds.slice(0, 6).map((selId, idx) => {
                         const pageObj = pages.find(p => p.id === selId || (p as any).internalId === selId);
                         const pName = pageObj?.name || `Page ${idx + 1}`;
-                        const offset = idx * 2;
+                        const offset = (idx * 2) % 120;
                         const stagTimes = base.map(t => addMins(t, offset));
 
                         return (

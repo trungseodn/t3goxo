@@ -8,7 +8,8 @@ import * as path from 'path';
 import { ztteam_getReelsPath, ztteam_getImagesPath, ztteam_getStorageRoot } from '../common/ztteam_storage.util';
 import { TelegramService, ztteam_extractErrorMessage } from '../telegram/telegram.service';
 import { ztteam_getNewsComment } from '../common/ztteam_news_comment.util';
-import { ztteam_getDueFixedPublishSlot } from './publisher-schedule';
+import { ztteam_canBoostNow, ztteam_loadSmartProfile, ztteam_rankBySimilarity, ZTTeamSmartProfile } from './smart-select';
+import { ztteam_getDueFixedPublishSlot, ZTTEAM_MAX_POSTS_PER_PAGE_PER_DAY } from './publisher-schedule';
 
 /**
  * ZTTeam: Kho Mồi Kích Hoạt Đa Dạng (Dynamic Viral Hook Comments)
@@ -95,7 +96,10 @@ export class ZTTeamPublisherCron {
       /** 2. Tìm các Ảnh đã tạo xong đang chờ đăng (xếp theo thời gian tạo cũ nhất trước) */
       const pendingImages = await this.prisma.ztteam_images.findMany({
         where: {
-          status: 'COMPLETED',
+          OR: [
+            { status: 'COMPLETED' },
+            { video_status: 'COMPLETED' },
+          ],
           is_posted: false,
           page: {
             is_active: true,
@@ -126,6 +130,13 @@ export class ZTTeamPublisherCron {
       }
 
       const now = new Date();
+
+      let smartProfile: ZTTeamSmartProfile | null = null;
+      try {
+        smartProfile = await ztteam_loadSmartProfile(this.prisma);
+      } catch (smartErr: any) {
+        this.logger.warn(`[Smart Select] Không nạp được dữ liệu bài đề xuất, đăng theo thứ tự thường: ${smartErr.message}`);
+      }
 
       /** 4. Duyệt các Page để lọc ra danh sách bài viết ứng viên đủ điều kiện xuất bản */
       const eligibleCandidates: Array<{
@@ -213,7 +224,7 @@ export class ZTTeamPublisherCron {
           where: {
             page_id: pageId,
             OR: [
-              { status: 'FAILED' },
+              { status: 'FAILED', video_status: { not: 'COMPLETED' } },
               { post_retry_count: { gt: 0 } }
             ],
             updated_at: { gte: new Date(now.getTime() - 10 * 60 * 1000) }
@@ -221,6 +232,22 @@ export class ZTTeamPublisherCron {
         });
         if (recentFailedReel || recentFailedImage) {
           this.logger.log(`Page ${page.name}: Có bài đăng thất bại hoặc đang retry trong 10 phút qua. Tạm hoãn nhịp này để bảo vệ Page.`);
+          continue;
+        }
+
+        /**
+         * ZTTeam: Giới hạn cứng số bài/page trong 24h gần nhất. Dữ liệu 11/2026 cho thấy khi tăng
+         * từ ~2 lên 3-4 bài/page/ngày, trung vị view giảm ~10 lần (Facebook chia nhỏ phân phối).
+         */
+        /** Dùng 20h thay vì 24h: cửa sổ đúng 24h làm giờ đăng trễ dần mỗi ngày so với khung cố định */
+        const dayAgo = new Date(now.getTime() - 20 * 60 * 60 * 1000);
+        const [reelsLast24h, imagesLast24h] = await Promise.all([
+          this.prisma.ztteam_reels.count({ where: { page_id: pageId, is_posted: true, posted_at: { gte: dayAgo } } }),
+          this.prisma.ztteam_images.count({ where: { page_id: pageId, is_posted: true, posted_at: { gte: dayAgo } } }),
+        ]);
+        const recentPostCount = reelsLast24h + imagesLast24h;
+        /** Bài cùng chủ đề với bài đang được đề xuất được phép vượt giới hạn đúng 1 bài để đăng sớm */
+        if (recentPostCount > ZTTEAM_MAX_POSTS_PER_PAGE_PER_DAY) {
           continue;
         }
 
@@ -248,8 +275,17 @@ export class ZTTeamPublisherCron {
           }
         }
 
-        if (!shouldPublish) {
+        if (recentPostCount >= ZTTEAM_MAX_POSTS_PER_PAGE_PER_DAY) {
+          shouldPublish = false;
+        }
+        const isSmartBoost = !shouldPublish
+          && !!smartProfile?.winners.has(pageId)
+          && ztteam_canBoostNow(now, diffMinutesFromLastPost);
+        if (!shouldPublish && !isSmartBoost) {
           continue;
+        }
+        if (isSmartBoost) {
+          isFixedScheduleActive = false;
         }
 
         /** 5. Phân loại bài đăng Video Reel và Ảnh cho Page này */
@@ -277,13 +313,17 @@ export class ZTTeamPublisherCron {
         const pageImagesOnly = pendingImages.filter(i => i.page_id === pageId && (!i.video_url || !pageImagesWithVideo.some(v => v.id === i.id)));
 
         /** Tập hợp tất cả các ứng viên Reel */
-        const allAvailableReels = [
+        const rankedReels = ztteam_rankBySimilarity([
           ...pageReelsOld.map(r => ({ type: 'reel_legacy' as const, data: r })),
           ...pageImagesWithVideo.map(i => ({ type: 'image_reel' as const, data: i })),
-        ];
+        ], smartProfile, pageId);
+        const allAvailableReels = rankedReels.items;
 
         /** Tập hợp tất cả các ứng viên Ảnh */
-        const allAvailableImages = pageImagesOnly.map(i => ({ type: 'image_only' as const, data: i }));
+        const rankedImages = ztteam_rankBySimilarity(
+          pageImagesOnly.map(i => ({ type: 'image_only' as const, data: i })), smartProfile, pageId,
+        );
+        const allAvailableImages = rankedImages.items;
 
         let selectedItem: { type: 'reel_legacy' | 'image_reel' | 'image_only'; data: any } | null = null;
 
@@ -315,6 +355,16 @@ export class ZTTeamPublisherCron {
             } else if (allAvailableImages.length > 0) {
               selectedItem = allAvailableImages[0];
             }
+          }
+        }
+
+        if (selectedItem && smartProfile) {
+          const score = ztteam_rankBySimilarity([selectedItem], smartProfile, pageId).topScore;
+          if (isSmartBoost && score === 0) {
+            continue;
+          }
+          if (score > 0) {
+            this.logger.log(`[Smart Select] Page ${page.name}: chọn "${selectedItem.data.wp_post_title}" vì giống bài đang được đề xuất (${score.toFixed(2)})${isSmartBoost ? ' - ĐĂNG SỚM' : ''}`);
           }
         }
 

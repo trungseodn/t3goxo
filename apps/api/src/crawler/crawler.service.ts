@@ -8,7 +8,9 @@ import { ZTTeamStoryTestService } from '../story-test/story-test.service';
 import { ZTTeamHookVideoService } from '../media/hook-video.service';
 import { ZTTeamAIService } from '../ai/ai.service';
 import { ztteam_getImagesPath, ztteam_getStorageRoot } from '../common/ztteam_storage.util';
-import { ztteam_getNewsComment, ZTTEAM_NEWS_CAPTION_CTA } from '../common/ztteam_news_comment.util';
+import { ZTTEAM_DUPLICATE_DAYS, ztteam_captionBody, ztteam_findDuplicateStory, ztteam_isDedupeSite } from './duplicate-story';
+import { ztteam_loadSmartProfile, ztteam_scoreForPage } from '../render/smart-select';
+import { ztteam_getNewsComment, ztteam_getNewsHashtags, ztteam_trimCaptionTeaser, ZTTEAM_NEWS_CAPTION_CTA } from '../common/ztteam_news_comment.util';
 import { ztteam_isNewsSite } from '../common/ztteam_site_type.util';
 
 @Injectable()
@@ -93,6 +95,29 @@ export class ZTTeamCrawlerService {
       select: { wp_url: true }
     });
     const isNewsSite = ztteam_isNewsSite(targetSiteObj?.wp_url);
+
+    /** Chống trùng trước khi gọi AI. Chỉ áp dụng cho nguồn cào tự động, bài người dùng tự nhập link thì giữ nguyên. */
+    if (params.sourceId && !forceRecreate && ztteam_isDedupeSite(targetSiteObj?.wp_url)) {
+      const siteRoot = targetSiteObj!.wp_url.replace(/\/+$/, '') + '/';
+      const recent = await this.prisma.ztteam_images.findMany({
+        where: {
+          wp_post_url: { startsWith: siteRoot },
+          created_at: { gte: new Date(Date.now() - ZTTEAM_DUPLICATE_DAYS * 24 * 60 * 60 * 1000) },
+        },
+        distinct: ['wp_post_id'],
+        select: { wp_post_title: true, ai_caption: true },
+      });
+      const duplicate = ztteam_findDuplicateStory(
+        { title: storyTitle, body: ztteam_trimCaptionTeaser(cleanContent) },
+        recent.map(post => ({ title: post.wp_post_title, body: ztteam_captionBody(post.ai_caption) })),
+      );
+      if (duplicate) {
+        throw new HttpException(
+          `[BỎ QUA - BÀI TRÙNG] Giống ${(duplicate.score * 100).toFixed(0)}% bài đã đăng "${duplicate.match.title}"`,
+          HttpStatus.CONFLICT,
+        );
+      }
+    }
 
     if (isNewsSite) {
       if (storyData.publishedDate) {
@@ -285,6 +310,24 @@ export class ZTTeamCrawlerService {
           /** Sắp xếp tăng dần theo lastTime: Page nào có lastTime nhỏ nhất (lâu nhất chưa nhận bài) sẽ đứng đầu */
           pageLastAssigned.sort((a, b) => a.lastTime - b.lastTime);
           chosenPage = pageLastAssigned[0].page;
+
+          /** Smart Routing: ưu tiên page đang có bài được đề xuất cùng chủ đề, nếu page đó còn dưới 3 bài chờ */
+          try {
+            const profile = await ztteam_loadSmartProfile(this.prisma);
+            const matches = eligiblePages
+              .map(p => ({ page: p, score: ztteam_scoreForPage(profile, p.id, storyTitle, cleanContent) }))
+              .filter(match => match.score > 0)
+              .sort((a, b) => b.score - a.score);
+            for (const match of matches) {
+              const waiting = await this.prisma.ztteam_images.count({ where: { page_id: match.page.id, is_posted: false } });
+              if (waiting >= 3) continue;
+              chosenPage = match.page;
+              this.logger.log(`[Smart Routing] Story #${wpResult.id} giống bài đang được đề xuất của "${match.page.name}" (${match.score.toFixed(2)})`);
+              break;
+            }
+          } catch (smartErr: any) {
+            this.logger.warn(`[Smart Routing] Bỏ qua, dùng round-robin: ${smartErr.message}`);
+          }
         }
         targetPages.push(chosenPage);
         this.logger.log(`[Round-Robin] Assigned story #${wpResult.id} exclusively to Page: ${chosenPage.name} (${chosenPage.id})`);
@@ -304,8 +347,14 @@ export class ZTTeamCrawlerService {
 
     for (const targetPage of targetPages) {
       /** Prepare Caption & First Comment based on News Publisher standard */
-      const captionCTA = ZTTEAM_NEWS_CAPTION_CTA;
-      let fanpageCaption = `${titleUppercase}\n\n${part1}\n\n${captionCTA}`;
+      let cleanPart1 = (part1 || '').trim();
+      const normTitle = storyTitle.trim().toLowerCase();
+      if (cleanPart1.toLowerCase().startsWith(normTitle)) {
+        cleanPart1 = cleanPart1.substring(normTitle.length).replace(/^[\s:—–-]+/, '').trim();
+      }
+      cleanPart1 = ztteam_trimCaptionTeaser(cleanPart1);
+      const hashtags = ztteam_getNewsHashtags(storyTitle, cleanContent);
+      let fanpageCaption = `${titleUppercase}\n\n${cleanPart1}\n\n${hashtags}`;
       if (targetPage.add_link_to_caption) {
         fanpageCaption += `\n\nFull story: ${wpResult.url}`;
       }
@@ -396,8 +445,14 @@ export class ZTTeamCrawlerService {
 
     /** ZTTeam: Trường hợp KHÔNG CÓ Fanpage nào hoạt động -> Lưu bài viết vào Kho Đăng Thủ Công độc lập (page_id = null) */
     if (targetPages.length === 0) {
-      const captionCTA = ZTTEAM_NEWS_CAPTION_CTA;
-      const fanpageCaption = `${titleUppercase}\n\n${part1}\n\n${captionCTA}`;
+      let cleanPart1 = (part1 || '').trim();
+      const normTitle = storyTitle.trim().toLowerCase();
+      if (cleanPart1.toLowerCase().startsWith(normTitle)) {
+        cleanPart1 = cleanPart1.substring(normTitle.length).replace(/^[\s:—–-]+/, '').trim();
+      }
+      cleanPart1 = ztteam_trimCaptionTeaser(cleanPart1);
+      const hashtags = ztteam_getNewsHashtags(storyTitle, cleanContent);
+      const fanpageCaption = `${titleUppercase}\n\n${cleanPart1}\n\n${hashtags}`;
       const firstCommentText = ztteam_getNewsComment(wpResult.url);
 
       let imgRecord = await this.prisma.ztteam_images.findFirst({

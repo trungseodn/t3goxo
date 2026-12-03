@@ -12,6 +12,7 @@ import { randomInt } from 'node:crypto';
 import puppeteer from 'puppeteer';
 import axios from 'axios';
 import { ztteam_prepareHookArticleSlides, ztteam_renderHookSlideshow } from './hook-slideshow';
+import { ZTTeamInflight } from './inflight';
 
 /**
  * Danh sách 24 bộ màu Dark Seamless sang trọng, cao cấp cho Video Reel
@@ -271,6 +272,7 @@ export function ztteam_getTextStoryTheme(pageIdOrName?: string) {
 @Injectable()
 export class ZTTeamHookVideoService {
   private readonly logger = new Logger('ZTTeamHookVideoService');
+  private readonly inflight = new ZTTeamInflight<{ success: boolean; videoUrl?: string; error?: string }>();
 
   constructor(
     private readonly prisma: PrismaService,
@@ -284,6 +286,17 @@ export class ZTTeamHookVideoService {
    * ZTTeam: Render video Reel 10s siêu sắc nét từ hình ảnh Hook hoặc Text Story kính mờ Frosted Glass
    */
   async ztteam_renderHookVideo(
+    imageId: string,
+    options?: { bgmFilename?: string; forceRegenHook?: boolean; videoEngine?: string }
+  ): Promise<{ success: boolean; videoUrl?: string; error?: string }> {
+    /** ZTTeam: Crawler, cron và nút bấm tay có thể gọi cùng lúc; hai lượt render cùng bài sẽ xóa file tạm của nhau */
+    if (this.inflight.has(imageId)) {
+      this.logger.log(`Bài viết ${imageId} đang được render, dùng chung kết quả của lượt đang chạy.`);
+    }
+    return this.inflight.run(imageId, () => this.ztteam_doRenderHookVideo(imageId, options));
+  }
+
+  private async ztteam_doRenderHookVideo(
     imageId: string,
     options?: { bgmFilename?: string; forceRegenHook?: boolean; videoEngine?: string }
   ): Promise<{ success: boolean; videoUrl?: string; error?: string }> {
@@ -399,9 +412,6 @@ export class ZTTeamHookVideoService {
 <html lang="en">
 <head>
   <meta charset="utf-8" />
-  <link rel="preconnect" href="https://fonts.googleapis.com">
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:ital,wght@0,500;0,600;0,700;0,800;1,700&family=Montserrat:ital,wght@0,600;0,700;0,800&display=swap" rel="stylesheet">
   <style>
     * { box-sizing: border-box; margin: 0; padding: 0; }
     body {
@@ -727,9 +737,9 @@ export class ZTTeamHookVideoService {
         const timestamp = Date.now();
         const outputFilename = `text_story_reel_${imageId}_${timestamp}.mp4`;
         const outputVideoPath = path.join(videosDir, outputFilename);
-        const duration = 10;
+        const duration = 18;
 
-        const ffmpegCmd = `nice -n 15 ffmpeg -threads 2 -y -loop 1 -t ${duration} -i "${framePngPath}" -t ${duration} -i "${audioPath}" -filter_complex "[0:v]scale='1080*(1+0.025*t/${duration})':-1:eval=frame:flags=bicubic,crop=1080:1920:(in_w-1080)/2:(in_h-1920)/2[vout];[1:a]atrim=0:${duration},asetpts=PTS-STARTPTS,afade=t=in:st=0:d=0.5,afade=t=out:st=${duration - 1.5}:d=1.5,volume=0.85[aout]" -map "[vout]" -map "[aout]" -c:v libx264 -crf 18 -preset fast -pix_fmt yuv420p -r 30 -b:v 8M -maxrate 12M -bufsize 16M -c:a aac -b:a 192k -t ${duration} "${outputVideoPath}"`;
+        const ffmpegCmd = `nice -n 15 ffmpeg -threads 2 -y -loop 1 -t ${duration} -i "${framePngPath}" -t ${duration} -i "${audioPath}" -filter_complex "[0:v]scale='1080*(1+0.06*t/${duration})':-1:eval=frame:flags=bicubic,crop=1080:1920:(in_w-1080)/2:(in_h-1920)/2[vout];[1:a]atrim=0:${duration},asetpts=PTS-STARTPTS,afade=t=in:st=0:d=0.5,afade=t=out:st=${duration - 2}:d=2,volume=0.85[aout]" -map "[vout]" -map "[aout]" -c:v libx264 -crf 18 -preset veryfast -pix_fmt yuv420p -r 30 -b:v 8M -maxrate 12M -bufsize 16M -c:a aac -b:a 192k -t ${duration} "${outputVideoPath}"`;
 
         await new Promise<void>((resolve, reject) => {
           exec(ffmpegCmd, { maxBuffer: 1024 * 1024 * 30 }, (error, stdout, stderr) => {
@@ -812,9 +822,6 @@ export class ZTTeamHookVideoService {
 <html>
 <head>
   <meta charset="utf-8" />
-  <link rel="preconnect" href="https://fonts.googleapis.com">
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=Montserrat:ital,wght@0,400;0,600;0,700;0,800;0,900;1,700;1,900&display=swap" rel="stylesheet">
   <style>
     * { box-sizing: border-box; margin: 0; padding: 0; }
     body {
@@ -1004,8 +1011,11 @@ export class ZTTeamHookVideoService {
       const page = await browser.newPage();
       await page.setViewport({ width: 1080, height: 1920, deviceScaleFactor: 1 });
       try {
-        await page.setContent(htmlContent, { waitUntil: 'load', timeout: 30000 });
-        await page.evaluateHandle('document.fonts.ready').catch(() => {});
+        await page.setContent(htmlContent, { waitUntil: 'domcontentloaded', timeout: 15000 });
+        await Promise.race([
+          page.evaluateHandle('document.fonts.ready'),
+          new Promise(r => setTimeout(r, 1200))
+        ]).catch(() => {});
       } catch (navErr: any) {
         this.logger.warn(`Puppeteer load warn: ${navErr?.message}`);
       }
@@ -1065,6 +1075,7 @@ export class ZTTeamHookVideoService {
       const updated = await this.prisma.ztteam_images.update({
         where: { id: imageId },
         data: {
+          status: 'COMPLETED',
           video_url: videoUrl,
           video_status: 'COMPLETED',
           video_engine: 'hook_image',
