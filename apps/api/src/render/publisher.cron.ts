@@ -100,6 +100,8 @@ export class ZTTeamPublisherCron {
             { status: 'COMPLETED' },
             { video_status: 'COMPLETED' },
           ],
+          /** Bài đã thất bại hẳn (hết lượt thử) không được chọn lại, kể cả khi video đã render xong */
+          NOT: { status: 'FAILED', post_retry_count: { gte: 3 } },
           is_posted: false,
           page: {
             is_active: true,
@@ -882,6 +884,24 @@ export class ZTTeamPublisherCron {
 
       let currentRetries = (image.post_retry_count || 0) + 1;
       this.logger.error(`Failed to auto-publish image ${image.id} (Attempt ${currentRetries}/3): ${extractedError}`);
+
+      /**
+       * Facebook chặn link trong bài vì vi phạm Tiêu chuẩn cộng đồng (Code 368 / Subcode 1404102).
+       * Đây là lỗi của riêng bài này, không phải rate limit: bỏ bài, không cooldown page.
+       * Trước đây nhánh rate limit đặt lại số lần thử về 1 nên bài này bị thử lại mãi và chặn cả page.
+       */
+      if (extractedError.includes('1404102') || extractedError.includes('goes against our Community Standards')) {
+        await this.prisma.ztteam_images.update({
+          where: { id: image.id },
+          data: {
+            status: 'FAILED',
+            post_retry_count: 3,
+            error_log: `[LINK BỊ FACEBOOK CHẶN] Bài bị bỏ qua để page tiếp tục đăng bài khác: ${extractedError}`,
+          }
+        });
+        this.logger.warn(`[CONTENT BLOCKED] Page ${page.name}: Facebook chặn link trong bài ${image.id}, bỏ bài này và tiếp tục với bài khác.`);
+        return;
+      }
 
       let ownerEmail = 'N/A';
       if (page?.fb_account?.owner_user_id) {
