@@ -8,7 +8,9 @@ import { ZTTeamStoryTestService } from '../story-test/story-test.service';
 import { ZTTeamHookVideoService } from '../media/hook-video.service';
 import { ZTTeamAIService } from '../ai/ai.service';
 import { ztteam_getImagesPath, ztteam_getStorageRoot } from '../common/ztteam_storage.util';
-import { ZTTEAM_DUPLICATE_DAYS, ztteam_captionBody, ztteam_findDuplicateStory, ztteam_isDedupeSite } from './duplicate-story';
+import { ZTTEAM_DUPLICATE_DAYS, ztteam_captionBody, ztteam_findSimilarStories, ztteam_hotStoryDecision, ztteam_isDedupeSite } from './duplicate-story';
+import { ztteam_loadPageTiers, ztteam_tierOf, ztteam_tierQuota } from '../render/page-tier';
+import { ZTTEAM_MAX_POSTS_PER_PAGE_PER_DAY } from '../render/publisher-schedule';
 import { ztteam_loadSmartProfile, ztteam_scoreForPage } from '../render/smart-select';
 import { ztteam_getNewsComment, ztteam_getNewsHashtags, ztteam_trimCaptionTeaser, ZTTEAM_NEWS_CAPTION_CTA } from '../common/ztteam_news_comment.util';
 import { ztteam_isNewsSite } from '../common/ztteam_site_type.util';
@@ -96,6 +98,9 @@ export class ZTTeamCrawlerService {
     });
     const isNewsSite = ztteam_isNewsSite(targetSiteObj?.wp_url);
 
+    /** Page đã có bản khác của câu chuyện nóng này: bản mới phải sang page khác */
+    let hotStoryExcludedPageIds = new Set<string>();
+
     /** Chống trùng trước khi gọi AI. Chỉ áp dụng cho nguồn cào tự động, bài người dùng tự nhập link thì giữ nguyên. */
     if (params.sourceId && !forceRecreate && ztteam_isDedupeSite(targetSiteObj?.wp_url)) {
       const siteRoot = targetSiteObj!.wp_url.replace(/\/+$/, '') + '/';
@@ -104,18 +109,22 @@ export class ZTTeamCrawlerService {
           wp_post_url: { startsWith: siteRoot },
           created_at: { gte: new Date(Date.now() - ZTTEAM_DUPLICATE_DAYS * 24 * 60 * 60 * 1000) },
         },
-        distinct: ['wp_post_id'],
-        select: { wp_post_title: true, ai_caption: true },
+        select: { wp_post_title: true, ai_caption: true, page_id: true, wp_post_id: true, current_views: true, created_at: true },
       });
-      const duplicate = ztteam_findDuplicateStory(
+      const matches = ztteam_findSimilarStories(
         { title: storyTitle, body: ztteam_trimCaptionTeaser(cleanContent) },
-        recent.map(post => ({ title: post.wp_post_title, body: ztteam_captionBody(post.ai_caption) })),
+        recent.map(post => ({ ...post, title: post.wp_post_title, body: ztteam_captionBody(post.ai_caption) })),
       );
-      if (duplicate) {
-        throw new HttpException(
-          `[BỎ QUA - BÀI TRÙNG] Giống ${(duplicate.score * 100).toFixed(0)}% bài đã đăng "${duplicate.match.title}"`,
-          HttpStatus.CONFLICT,
-        );
+      if (matches.length) {
+        const hot = ztteam_hotStoryDecision(matches, new Date());
+        if (!hot.allow) {
+          throw new HttpException(
+            `[BỎ QUA - BÀI TRÙNG] Giống ${(matches[0].score * 100).toFixed(0)}% bài đã đăng "${matches[0].match.title}"`,
+            HttpStatus.CONFLICT,
+          );
+        }
+        hotStoryExcludedPageIds = hot.excludePageIds;
+        this.logger.log(`[Chuyện Nóng] Nhận thêm bản mới của "${matches[0].match.title}" (đang ${hot.hotViews} view), tránh ${hot.excludePageIds.size} page đã có`);
       }
     }
 
@@ -288,7 +297,7 @@ export class ZTTeamCrawlerService {
       existingHistory.forEach(h => usedPageIds.add(h.page_id));
 
       /** Filter candidate pages that haven't received this post yet */
-      const eligiblePages = candidatePages.filter(p => !usedPageIds.has(p.id));
+      const eligiblePages = candidatePages.filter(p => !usedPageIds.has(p.id) && !hotStoryExcludedPageIds.has(p.id));
 
       if (eligiblePages.length > 0) {
         /** Strict Round-Robin: Pick the page that received a post least recently (oldest or null created_at) */
@@ -307,8 +316,27 @@ export class ZTTeamCrawlerService {
               };
             })
           );
-          /** Sắp xếp tăng dần theo lastTime: Page nào có lastTime nhỏ nhất (lâu nhất chưa nhận bài) sẽ đứng đầu */
-          pageLastAssigned.sort((a, b) => a.lastTime - b.lastTime);
+          /**
+           * Chia bài theo nhu cầu: page nhóm A (đang được đề xuất) cần 2 bài/ngày, B 1 bài, C nửa bài.
+           * Page có ít bài chờ nhất so với nhu cầu được nhận trước; hòa thì page lâu chưa nhận bài đứng trước.
+           */
+          let needs = new Map<string, number>();
+          try {
+            const tiers = await ztteam_loadPageTiers(this.prisma);
+            const waiting = await this.prisma.ztteam_images.groupBy({
+              by: ['page_id'],
+              where: { page_id: { in: eligiblePages.map(p => p.id) }, is_posted: false, status: { not: 'FAILED' } },
+              _count: { _all: true },
+            });
+            const waitingByPage = new Map(waiting.map(w => [w.page_id as string, w._count._all]));
+            needs = new Map(eligiblePages.map(p => [
+              p.id,
+              (waitingByPage.get(p.id) || 0) / ztteam_tierQuota(ztteam_tierOf(tiers, p.id), ZTTEAM_MAX_POSTS_PER_PAGE_PER_DAY).dailyShare,
+            ]));
+          } catch (tierErr: any) {
+            this.logger.warn(`[Page Tier] Bỏ qua chia theo nhóm, dùng round-robin: ${tierErr.message}`);
+          }
+          pageLastAssigned.sort((a, b) => ((needs.get(a.page.id) ?? 0) - (needs.get(b.page.id) ?? 0)) || (a.lastTime - b.lastTime));
           chosenPage = pageLastAssigned[0].page;
 
           /** Smart Routing: ưu tiên page đang có bài được đề xuất cùng chủ đề, nếu page đó còn dưới 3 bài chờ */

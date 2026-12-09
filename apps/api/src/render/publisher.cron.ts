@@ -10,6 +10,7 @@ import { TelegramService, ztteam_extractErrorMessage } from '../telegram/telegra
 import { ztteam_getNewsComment } from '../common/ztteam_news_comment.util';
 import { ztteam_canBoostNow, ztteam_loadSmartProfile, ztteam_rankBySimilarity, ZTTeamSmartProfile } from './smart-select';
 import { ztteam_getDueFixedPublishSlot, ZTTEAM_MAX_POSTS_PER_PAGE_PER_DAY } from './publisher-schedule';
+import { ZTTeamPageTier, ztteam_loadPageTiers, ztteam_slotsForTier, ztteam_tierOf, ztteam_tierQuota } from './page-tier';
 
 /**
  * ZTTeam: Kho Mồi Kích Hoạt Đa Dạng (Dynamic Viral Hook Comments)
@@ -140,6 +141,13 @@ export class ZTTeamPublisherCron {
         this.logger.warn(`[Smart Select] Không nạp được dữ liệu bài đề xuất, đăng theo thứ tự thường: ${smartErr.message}`);
       }
 
+      let pageTiers: Map<string, ZTTeamPageTier> | null = null;
+      try {
+        pageTiers = await ztteam_loadPageTiers(this.prisma);
+      } catch (tierErr: any) {
+        this.logger.warn(`[Page Tier] Không nạp được nhóm page, mọi page đăng như nhóm B: ${tierErr.message}`);
+      }
+
       /** 4. Duyệt các Page để lọc ra danh sách bài viết ứng viên đủ điều kiện xuất bản */
       const eligibleCandidates: Array<{
         page: any;
@@ -241,15 +249,17 @@ export class ZTTeamPublisherCron {
          * ZTTeam: Giới hạn cứng số bài/page trong 24h gần nhất. Dữ liệu 11/2026 cho thấy khi tăng
          * từ ~2 lên 3-4 bài/page/ngày, trung vị view giảm ~10 lần (Facebook chia nhỏ phân phối).
          */
-        /** Dùng 20h thay vì 24h: cửa sổ đúng 24h làm giờ đăng trễ dần mỗi ngày so với khung cố định */
-        const dayAgo = new Date(now.getTime() - 20 * 60 * 60 * 1000);
+        /** Nhịp đăng theo nhóm hiệu quả của page (A: 2 bài/ngày, B: 1 bài/ngày, C: 1 bài/2 ngày) */
+        const pageTier = ztteam_tierOf(pageTiers, pageId);
+        const tierQuota = ztteam_tierQuota(pageTier, ZTTEAM_MAX_POSTS_PER_PAGE_PER_DAY);
+        const dayAgo = new Date(now.getTime() - tierQuota.windowHours * 60 * 60 * 1000);
         const [reelsLast24h, imagesLast24h] = await Promise.all([
           this.prisma.ztteam_reels.count({ where: { page_id: pageId, is_posted: true, posted_at: { gte: dayAgo } } }),
           this.prisma.ztteam_images.count({ where: { page_id: pageId, is_posted: true, posted_at: { gte: dayAgo } } }),
         ]);
         const recentPostCount = reelsLast24h + imagesLast24h;
         /** Bài cùng chủ đề với bài đang được đề xuất được phép vượt giới hạn đúng 1 bài để đăng sớm */
-        if (recentPostCount > ZTTEAM_MAX_POSTS_PER_PAGE_PER_DAY) {
+        if (recentPostCount > tierQuota.maxPosts) {
           continue;
         }
 
@@ -259,7 +269,7 @@ export class ZTTeamPublisherCron {
         let slotDiffMinutes = 0;
 
         if (schedule_mode === 'fixed') {
-          const scheduleTimes = Array.isArray(schedule_fixed_times) ? schedule_fixed_times : [];
+          const scheduleTimes = ztteam_slotsForTier(pageTier, Array.isArray(schedule_fixed_times) ? schedule_fixed_times : []);
           const dueSlotMs = ztteam_getDueFixedPublishSlot(scheduleTimes, now, lastPostTime);
           if (dueSlotMs !== null) {
             shouldPublish = true;
@@ -277,7 +287,7 @@ export class ZTTeamPublisherCron {
           }
         }
 
-        if (recentPostCount >= ZTTEAM_MAX_POSTS_PER_PAGE_PER_DAY) {
+        if (recentPostCount >= tierQuota.maxPosts) {
           shouldPublish = false;
         }
         const isSmartBoost = !shouldPublish
