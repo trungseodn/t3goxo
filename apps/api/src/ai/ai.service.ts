@@ -501,6 +501,13 @@ Return JSON strictly:
       { regex: /\b(?:izzy\s+neale.*jockey|jockey.*race\s+fall|apprentice\s+jockey)\b/i, desc: 'Tai nạn đua ngựa thể thao' },
       { regex: /\b(?:humanoid\s+robot|wild\s+singalong|rock\s+legends\s+turn\s+southwest)\b/i, desc: 'Quảng bá công nghệ / Giải trí quirky' },
       { regex: /\.hl$/i, desc: 'Bài viết chứa đuôi .hl lỗi' },
+      // Truyện hư cấu nhiều kỳ (gymroomathome/longvo, 12/2026): "THE LAST ROTOR BEFORE THE FIRELINE", "Part 3 — ..."
+      { regex: /^the (?:last|door|lift|plane|railcar|fireplace)\b[^:]*$/i, desc: 'Truyện hư cấu nhiều kỳ' },
+      { regex: /(?:^|[\s-])part\s+\d+\s*[—–-]/i, desc: 'Truyện hư cấu nhiều kỳ (Part N)' },
+      // Bài cảm động / hành trình cá nhân không có sự kiện tin tức
+      { regex: /\b(?:limb differences?|unstoppable spirit|journey (?:from|of|with)|turned (?:survival|a temporary)|finding joy|a mother[’']s (?:hope|message|joyful))\b/i, desc: 'Câu chuyện cảm động / hành trình cá nhân' },
+      // Bản tin phát sóng tổng hợp, ví dụ "12/9: CBS Evening News"
+      { regex: /^\d{1,2}\/\d{1,2}:\s/, desc: 'Bản tin phát sóng tổng hợp' },
     ];
 
     for (const item of definiteNotNewsPatterns) {
@@ -535,6 +542,9 @@ CRITERIA:
   * Influencer / MMA drama & viral social media fame: Saba Lazishvili, wrestler viral sensation, follower counts.
   * Technology PR, promotions, humanoid robots, or humorous quirky stories.
   * Fictional moral stories / drama (e.g. "My son refused to pay for my funeral...").
+  * Serialized or literary fiction: titles like "THE LAST ROTOR BEFORE THE FIRELINE", "THE DOOR THAT LEFT HER AMONG THE DEAD", "Part 3 — The Secret...". If the text reads like a narrative without a real dated event, named location and official source (police, court, officials), it is NOT_NEWS.
+  * Inspirational profiles and personal journeys without a crime/disaster event: living with limb differences or disabilities, beauty pageant wins, self-love, parenting journeys.
+  * TV programme listings / broadcast round-ups (e.g. "12/9: CBS Evening News").
   * Affiliate content ending in .hl.
 
 Return JSON strictly:
