@@ -41,6 +41,7 @@ export default function AIFactory() {
   const [filterStatus, setFilterStatus] = useState('');
   const [filterVideoStatus, setFilterVideoStatus] = useState('');
   const [filterPage, setFilterPage] = useState('');
+  const [filterBm, setFilterBm] = useState('');
   const [searchKeyword, setSearchKeyword] = useState('');
   const [debouncedKeyword, setDebouncedKeyword] = useState('');
   const [pages, setPages] = useState<any[]>([]);
@@ -74,7 +75,7 @@ export default function AIFactory() {
   /** Fetch danh sách bài viết khi filterStatus, filterVideoStatus, filterPage, debouncedKeyword, limit hoặc currentPage thay đổi */
   useEffect(() => {
     ztteam_loadItems();
-  }, [filterStatus, filterVideoStatus, filterPage, debouncedKeyword, currentPage, limit]);
+  }, [filterStatus, filterVideoStatus, filterPage, filterBm, pages, debouncedKeyword, currentPage, limit]);
 
   /** SSE Live Time Update & Polling ngầm */
   useEffect(() => {
@@ -104,7 +105,7 @@ export default function AIFactory() {
       sse.close();
       clearInterval(interval);
     };
-  }, [filterStatus, filterVideoStatus, filterPage, debouncedKeyword, currentPage, limit]);
+  }, [filterStatus, filterVideoStatus, filterPage, filterBm, pages, debouncedKeyword, currentPage, limit]);
 
   /** Tải danh sách bài viết từ API */
   const ztteam_loadItems = async (isSilent = false) => {
@@ -113,7 +114,14 @@ export default function AIFactory() {
       const params = new URLSearchParams();
       if (filterStatus) params.append('status', filterStatus);
       if (filterVideoStatus) params.append('videoStatus', filterVideoStatus);
-      if (filterPage) params.append('fbPageId', filterPage);
+      if (filterPage) {
+        params.append('fbPageId', filterPage);
+      } else if (filterBm) {
+        /** ZTTeam: Lọc theo BM - gửi id các page thuộc BM đang chọn */
+        const bmPageIds = pages.filter((p: any) => p.businessName === filterBm).map((p: any) => p.id);
+        if (!bmPageIds.length) return;
+        params.append('pageIds', bmPageIds.join(','));
+      }
       if (debouncedKeyword) params.append('search', debouncedKeyword);
       params.append('page', String(currentPage));
       params.append('limit', String(limit));
@@ -253,6 +261,7 @@ export default function AIFactory() {
     setFilterStatus('');
     setFilterVideoStatus('');
     setFilterPage('');
+    setFilterBm('');
     setSearchKeyword('');
     setDebouncedKeyword('');
     setCurrentPage(1);
@@ -327,6 +336,7 @@ export default function AIFactory() {
           type="button"
           onClick={() => {
             setFilterPage('MANUAL');
+                setFilterBm('');
             setCurrentPage(1);
           }}
           className={`flex items-center gap-2 px-5 py-2.5 rounded-2xl text-xs font-bold transition-all cursor-pointer ${
@@ -409,6 +419,30 @@ export default function AIFactory() {
             )}
           </div>
 
+          {/** Dropdown Chọn BM (Chỉ hiển thị khi đang ở Tab Xuất Bản Fanpage) */}
+          {filterPage !== 'MANUAL' && (
+            <div className="flex items-center gap-2 min-w-[180px]">
+              <CustomDropdown
+                value={filterBm}
+                onChange={(val) => {
+                  setFilterBm(String(val));
+                  setFilterPage('');
+                  setCurrentPage(1);
+                }}
+                options={[
+                  { value: '', label: 'Tất cả BM' },
+                  ...Array.from(new Set(pages.map((p: any) => p.businessName).filter(Boolean)))
+                    .sort()
+                    .map((bm: any) => ({
+                      value: bm,
+                      label: `${ztteam_decodeHtmlEntity(bm)} (${pages.filter((p: any) => p.businessName === bm).length})`,
+                    })),
+                ]}
+                className="w-full"
+              />
+            </div>
+          )}
+
           {/** Dropdown Chọn Fanpage (Chỉ hiển thị khi đang ở Tab Xuất Bản Fanpage) */}
           {filterPage !== 'MANUAL' && (
             <div className="flex items-center gap-2 min-w-[200px]">
@@ -419,8 +453,8 @@ export default function AIFactory() {
                   setCurrentPage(1);
                 }}
                 options={[
-                  { value: '', label: 'Tất cả Fanpage' },
-                  ...pages.map((p: any) => ({
+                  { value: '', label: filterBm ? 'Tất cả Fanpage của BM' : 'Tất cả Fanpage' },
+                  ...pages.filter((p: any) => !filterBm || p.businessName === filterBm).map((p: any) => ({
                     value: p.id,
                     label: ztteam_decodeHtmlEntity(p.name),
                   })),
@@ -467,7 +501,7 @@ export default function AIFactory() {
           </div>
 
           {/** Nút Đặt Lại (Hiển thị khi đang lọc) */}
-          {(filterStatus || filterVideoStatus || filterPage || searchKeyword) && (
+          {(filterStatus || filterVideoStatus || filterPage || filterBm || searchKeyword) && (
             <button
               type="button"
               onClick={ztteam_resetFilters}
@@ -555,11 +589,11 @@ export default function AIFactory() {
                 Không tìm thấy bài viết nào phù hợp
               </p>
               <p className="text-xs text-fb-text-muted mt-1 max-w-md">
-                {filterStatus || filterPage || searchKeyword
+                {filterStatus || filterPage || filterBm || searchKeyword
                   ? 'Hãy thử thay đổi điều kiện lọc hoặc từ khóa tìm kiếm để xem các bài viết khác.'
                   : 'Các bài viết mới sau khi cào và tạo ảnh 2K sẽ tự động xuất hiện tại đây.'}
               </p>
-              {(filterStatus || filterPage || searchKeyword) && (
+              {(filterStatus || filterPage || filterBm || searchKeyword) && (
                 <button
                   type="button"
                   onClick={ztteam_resetFilters}

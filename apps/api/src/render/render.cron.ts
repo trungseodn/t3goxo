@@ -7,6 +7,9 @@ import { ZTTeamWordpressService } from '../wordpress/wordpress.service';
 import { ZTTeamHookVideoService } from '../media/hook-video.service';
 import { ZTTeamAIService } from '../ai/ai.service';
 import { ztteam_isNewsSite } from '../common/ztteam_site_type.util';
+import * as fs from 'fs';
+import * as path from 'path';
+import { ztteam_getStorageRoot } from '../common/ztteam_storage.util';
 
 @Injectable()
 export class ZTTeamRenderCron implements OnApplicationBootstrap {
@@ -83,16 +86,27 @@ export class ZTTeamRenderCron implements OnApplicationBootstrap {
   private async ztteam_autoRenderPendingVideos() {
     try {
       /** ZTTeam: Chỉ tự động render Hook Video cho các Page cấu hình hook_image hoặc text_story. TUYỆT ĐỐI không chạm vào bài của Page Muse! */
+      /** ZTTeam: Bài của Page Muse nằm trong hàng chờ quá N giờ (tính từ lúc vào hàng chờ = updated_at, worker Muse tắt/kẹt)
+       *  -> dùng video sẵn có nếu còn, không thì render Hook dự phòng để Page không bị trống bài. 0 = tắt */
+      const museFallbackHours = Number(process.env.ZTTEAM_MUSE_FALLBACK_HOURS ?? 3);
+      const museFallback: any[] = museFallbackHours > 0
+        ? [{
+            page: { video_engine: 'muse' },
+            updated_at: { lt: new Date(Date.now() - museFallbackHours * 3600 * 1000) },
+          }]
+        : [];
       const pendingImages = await this.prisma.ztteam_images.findMany({
         where: {
           video_status: 'PENDING',
           OR: [
             { page_id: null },
+            { video_engine: 'hook_image' },
             {
               page: {
                 video_engine: { in: ['hook_image', 'text_story'] },
               },
             },
+            ...museFallback,
           ],
         },
         include: { page: true },
@@ -113,7 +127,24 @@ export class ZTTeamRenderCron implements OnApplicationBootstrap {
           });
           if (latest?.video_status !== 'PENDING') continue;
 
-          const res = await this.hookVideoService.ztteam_renderHookVideo(img.id, { forceRegenHook: true });
+          const isMuseFallback = (img.page as any)?.video_engine === 'muse';
+          if (isMuseFallback && img.video_engine !== 'hook_image') {
+            /** Bài đã có video cũ (VD: Hook trước khi đưa sang Muse làm lại) -> giữ video cũ, không render lại */
+            const existingVideo = img.video_url
+              ? path.join(ztteam_getStorageRoot(), img.video_url.replace(/^\/storage\//, '').replace(/^[/\\]+/, ''))
+              : '';
+            if (existingVideo && fs.existsSync(existingVideo)) {
+              await this.prisma.ztteam_images.update({ where: { id: img.id }, data: { video_status: 'COMPLETED' } });
+              this.logger.warn(`[Muse Fallback] Bài ${img.id} (Page: ${img.page?.name}) chờ Muse quá ${museFallbackHours}h -> giữ video sẵn có`);
+              continue;
+            }
+            this.logger.warn(`[Muse Fallback] Bài ${img.id} (Page: ${img.page?.name}) chờ Muse quá ${museFallbackHours}h -> render Hook dự phòng`);
+          }
+          const forceHook = isMuseFallback || img.video_engine === 'hook_image';
+          const res = await this.hookVideoService.ztteam_renderHookVideo(
+            img.id,
+            forceHook ? { forceRegenHook: true, videoEngine: 'hook_image' } : { forceRegenHook: true },
+          );
           if (res.success) {
             this.logger.log(`[Auto Hook Video Worker] Render thành công video cho bài ${img.id} (Page: ${img.page?.name || 'Manual Studio'}): ${res.videoUrl}`);
           } else {

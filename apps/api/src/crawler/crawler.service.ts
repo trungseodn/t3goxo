@@ -8,7 +8,7 @@ import { ZTTeamStoryTestService } from '../story-test/story-test.service';
 import { ZTTeamHookVideoService } from '../media/hook-video.service';
 import { ZTTeamAIService } from '../ai/ai.service';
 import { ztteam_getImagesPath, ztteam_getStorageRoot } from '../common/ztteam_storage.util';
-import { ZTTEAM_DUPLICATE_DAYS, ztteam_captionBody, ztteam_findSimilarStories, ztteam_hotStoryDecision, ztteam_isDedupeSite } from './duplicate-story';
+import { ZTTEAM_DUPLICATE_DAYS, ztteam_captionBody, ztteam_expandStoryCluster, ztteam_findSimilarStories, ztteam_hotStoryDecision, ztteam_isDedupeSite, ztteam_findNameDuplicates, ztteam_claimStory, ztteam_releaseStory, ZTTEAM_HOT_STORY_MAX_COPIES } from './duplicate-story';
 import { ztteam_loadPageTiers, ztteam_tierOf, ztteam_tierQuota } from '../render/page-tier';
 import { ZTTEAM_MAX_POSTS_PER_PAGE_PER_DAY } from '../render/publisher-schedule';
 import { ztteam_loadSmartProfile, ztteam_scoreForPage } from '../render/smart-select';
@@ -39,7 +39,17 @@ export class ZTTeamCrawlerService {
    *    - Content: TITLE VIẾT HOA + Part 1 / Hook kịch tính
    *    - First comment: Link đọc full câu chuyện trên website đích (tuỳ chọn)
    */
-  async ztteam_crawlAndPublishStory(params: {
+  async ztteam_crawlAndPublishStory(params: Parameters<ZTTeamCrawlerService['ztteam_doCrawlAndPublishStory']>[0]) {
+    try {
+      return await this.ztteam_doCrawlAndPublishStory(params);
+    } catch (err) {
+      /** Bài không đăng được -> trả chỗ để website khác có thể nhận câu chuyện này */
+      ztteam_releaseStory(`${params.sourceUrl}|${params.targetSiteId}`);
+      throw err;
+    }
+  }
+
+  private async ztteam_doCrawlAndPublishStory(params: {
     sourceId?: string;
     sourceUrl: string;
     targetSiteId: string;
@@ -103,20 +113,37 @@ export class ZTTeamCrawlerService {
 
     /** Chống trùng trước khi gọi AI. Chỉ áp dụng cho nguồn cào tự động, bài người dùng tự nhập link thì giữ nguyên. */
     if (params.sourceId && !forceRecreate && ztteam_isDedupeSite(targetSiteObj?.wp_url)) {
-      const siteRoot = targetSiteObj!.wp_url.replace(/\/+$/, '') + '/';
-      const recent = await this.prisma.ztteam_images.findMany({
+      /** So với bài của MỌI website chống trùng (imsb.info, mv.imsb.info...): cùng 1 chuyện cào vào 2 website
+       *  từng bị giao cho 2 page khác nhau (15/12/2026: "Lillie Colvin" lên 10 page) */
+      const dedupeRecent = await this.prisma.ztteam_images.findMany({
         where: {
-          wp_post_url: { startsWith: siteRoot },
+          wp_post_url: { not: null },
           created_at: { gte: new Date(Date.now() - ZTTEAM_DUPLICATE_DAYS * 24 * 60 * 60 * 1000) },
         },
-        select: { wp_post_title: true, ai_caption: true, page_id: true, wp_post_id: true, current_views: true, created_at: true },
+        select: { wp_post_title: true, ai_caption: true, page_id: true, wp_post_id: true, wp_post_url: true, current_views: true, created_at: true },
       });
-      const matches = ztteam_findSimilarStories(
-        { title: storyTitle, body: ztteam_trimCaptionTeaser(cleanContent) },
-        recent.map(post => ({ ...post, title: post.wp_post_title, body: ztteam_captionBody(post.ai_caption) })),
-      );
+      const recent = dedupeRecent.filter(post => ztteam_isDedupeSite(post.wp_post_url));
+      const recentStories = recent.map(post => ({ ...post, title: post.wp_post_title, body: ztteam_captionBody(post.ai_caption) }));
+      const newStory = { title: storyTitle, body: ztteam_trimCaptionTeaser(cleanContent) };
+      const matches = ztteam_findSimilarStories(newStory, recentStories);
+
+      /** Cùng nhân vật với bài đã có (bản viết lại đổi tiêu đề nhiều nên so chữ bỏ sót) */
+      const byName = matches.length ? [] : ztteam_findNameDuplicates(newStory, recentStories);
+      if (byName.length && ZTTEAM_HOT_STORY_MAX_COPIES <= 1) {
+        throw new HttpException(
+          `[BỎ QUA - BÀI TRÙNG] Cùng nhân vật "${byName[0].name}" với bài đã đăng "${byName[0].match.title}"`,
+          HttpStatus.CONFLICT,
+        );
+      }
+
+      /** Bài đang được website khác cào cùng lúc */
+      const claim = ztteam_claimStory(`${sourceUrl}|${targetSiteId}`, newStory);
+      if (!claim.ok) {
+        throw new HttpException(`[BỎ QUA - BÀI TRÙNG] Đang được cào ở website khác (${claim.reason}): "${claim.title}"`, HttpStatus.CONFLICT);
+      }
       if (matches.length) {
-        const hot = ztteam_hotStoryDecision(matches, new Date());
+        /** Đếm bản sao trên cả cụm bản viết lại, không chỉ các bản giống trực tiếp với bài mới */
+        const hot = ztteam_hotStoryDecision(ztteam_expandStoryCluster(matches, recentStories), new Date());
         if (!hot.allow) {
           throw new HttpException(
             `[BỎ QUA - BÀI TRÙNG] Giống ${(matches[0].score * 100).toFixed(0)}% bài đã đăng "${matches[0].match.title}"`,
@@ -331,7 +358,7 @@ export class ZTTeamCrawlerService {
             const waitingByPage = new Map(waiting.map(w => [w.page_id as string, w._count._all]));
             needs = new Map(eligiblePages.map(p => [
               p.id,
-              (waitingByPage.get(p.id) || 0) / ztteam_tierQuota(ztteam_tierOf(tiers, p.id), ZTTEAM_MAX_POSTS_PER_PAGE_PER_DAY).dailyShare,
+              (waitingByPage.get(p.id) || 0) / ztteam_tierQuota(ztteam_tierOf(tiers, p.id), ZTTEAM_MAX_POSTS_PER_PAGE_PER_DAY, p.id).dailyShare,
             ]));
           } catch (tierErr: any) {
             this.logger.warn(`[Page Tier] Bỏ qua chia theo nhóm, dùng round-robin: ${tierErr.message}`);

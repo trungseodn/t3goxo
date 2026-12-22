@@ -48,3 +48,7 @@ apps/api/reset_sync.js
 reeldemo.png
 reel.ztteam.site.conf
 t2_script/worker_temp*/
+
+# Proxy Muse US (chua mat khau)
+muse_us_proxies.bat
+scripts/worker_temp*/

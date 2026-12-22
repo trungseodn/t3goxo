@@ -11,12 +11,23 @@ import { map } from 'rxjs/operators';
 import { ZTTeamFacebookService } from '../facebook/facebook.service';
 import * as fs from 'fs';
 import * as path from 'path';
+import { execFile } from 'node:child_process';
+import { promisify } from 'node:util';
 import { ztteam_getImagesPath, ztteam_getStorageRoot, ztteam_getVideosPath } from '../common/ztteam_storage.util';
 import { ZTTeamFetcherService } from '../crawler/fetcher.service';
 import { ZTTeamAIService } from '../ai/ai.service';
 import { ZTTeamStoryTestService } from '../story-test/story-test.service';
 import { ZTTeamHookVideoService } from '../media/hook-video.service';
 import { ztteam_getNewsComment } from '../common/ztteam_news_comment.util';
+
+const ztteam_execFileAsync = promisify(execFile);
+
+/** ZTTeam: Câu lệnh cố định gửi Muse kèm ảnh đại diện bài viết (ghi đè bằng env ZTTEAM_MUSE_VIDEO_PROMPT) */
+export const ZTTEAM_MUSE_VIDEO_PROMPT =
+  'Sad facial expression, subtle natural motion, keep the frame unchanged, bright and clear image quality, do not change the colors of the image. Create an 8-second video with soft emotional ambient background music.';
+
+/** ZTTeam: Chỉ phát job cho Muse worker từ các Fanpage đang bật engine Muse (không đụng bài Hook / Kho thủ công) */
+const ZTTEAM_MUSE_PAGES_SQL = `SELECT zp.id FROM ztteam_pages zp WHERE zp.video_engine = 'muse' AND zp.is_active = true AND zp.post_format IN ('reel', 'mixed')`;
 
 @Controller('image')
 export class ZTTeamImageController {
@@ -95,6 +106,7 @@ export class ZTTeamImageController {
   async ztteam_listImages(
     @Request() req: any,
     @Query('fbPageId') fbPageId?: string,
+    @Query('pageIds') bmPageIds?: string,
     @Query('status') status?: string,
     @Query('videoStatus') videoStatus?: string,
     @Query('search') search?: string,
@@ -126,6 +138,10 @@ export class ZTTeamImageController {
         };
       }
       baseWhere = { page_id: p.id };
+    } else if (bmPageIds) {
+      /** ZTTeam: Lọc theo BM - giao diện gửi Facebook page id của các page thuộc BM, chỉ lấy page của chính user */
+      const ids = bmPageIds.split(',').map(id => id.trim()).filter(Boolean).slice(0, 1000);
+      baseWhere = { page: { fb_page_id: { in: ids }, fb_account: { owner_user_id: req.user.sub } } };
     } else {
       baseWhere = {
         OR: [
@@ -774,12 +790,8 @@ export class ZTTeamImageController {
           AND zi.is_posted = false
           AND zi.image_url IS NOT NULL
           AND zi.video_status = 'PENDING'
-          AND (
-            zi.page_id IS NULL 
-            OR zi.page_id IN (
-              SELECT zp.id FROM ztteam_pages zp WHERE zp.post_format IN ('reel', 'mixed')
-            )
-          )
+          AND COALESCE(zi.video_engine, '') != 'hook_image'
+          AND zi.page_id IN (${ZTTEAM_MUSE_PAGES_SQL})
         ORDER BY zi.updated_at ASC
         FOR UPDATE SKIP LOCKED
         LIMIT 1
@@ -797,12 +809,9 @@ export class ZTTeamImageController {
             AND zi.image_url IS NOT NULL
             AND zi.video_url IS NULL
             AND zi.video_status IN ('NONE', 'FAILED')
-            AND (
-              zi.page_id IS NULL 
-              OR zi.page_id IN (
-                SELECT zp.id FROM ztteam_pages zp WHERE zp.post_format IN ('reel', 'mixed')
-              )
-            )
+            AND COALESCE(zi.video_engine, '') != 'hook_image'
+            AND zi.created_at > NOW() - INTERVAL '2 days'
+            AND zi.page_id IN (${ZTTEAM_MUSE_PAGES_SQL})
           ORDER BY zi.created_at DESC
           FOR UPDATE SKIP LOCKED
           LIMIT 1
@@ -835,12 +844,8 @@ export class ZTTeamImageController {
       return { success: true, hasJob: false };
     }
 
-    /** ZTTeam: Lấy trực tiếp nội dung caption hoặc title làm kịch bản video nguyên bản */
-    const rawText = post.ai_caption || post.wp_post_title || '';
-    const storyContent = this.ztteam_sanitizePromptForMuse(rawText);
-
-    /** Tạo câu lệnh chuẩn: Dựa vào hình ảnh đính kèm, và nội dung dưới đây, hãy tạo 1 video đúng với nội dung hiện tại */
-    const prompt = `Dựa vào hình ảnh đính kèm, và nội dung dưới đây, hãy tạo 1 video đúng với nội dung hiện tại:\n\n${storyContent}`;
+    /** ZTTeam: Muse chỉ dùng ảnh đại diện bài viết + 1 câu lệnh cố định (không gửi nội dung bài) */
+    const prompt = (process.env.ZTTEAM_MUSE_VIDEO_PROMPT || '').trim() || ZTTEAM_MUSE_VIDEO_PROMPT;
 
     return {
       success: true,
@@ -966,6 +971,7 @@ export class ZTTeamImageController {
       where: { id },
       data: {
         video_status: 'PENDING',
+        video_engine: 'muse',
         error_log: null,
         ...(!post.is_posted && post.status === 'FAILED' ? { status: 'COMPLETED', post_retry_count: 0 } : {})
       },
@@ -977,6 +983,31 @@ export class ZTTeamImageController {
       message: 'Đã đưa bài viết vào hàng đợi tạo Video Reel cho Worker',
       post: updated,
     };
+  }
+
+  /** ZTTeam: Kiểm tra track âm thanh & thời lượng video Muse bằng ffprobe trước khi gắn vào bài */
+  private async ztteam_probeMuseVideo(filePath: string): Promise<{ hasAudio: boolean; duration: number; width: number; height: number } | null> {
+    try {
+      const { stdout } = await ztteam_execFileAsync(
+        'ffprobe',
+        ['-v', 'error', '-show_entries', 'format=duration:stream=codec_type,width,height', '-of', 'json', filePath],
+        { timeout: 15000 },
+      );
+      const parsed = JSON.parse(stdout || '{}');
+      const streams: any[] = Array.isArray(parsed.streams) ? parsed.streams : [];
+      const hasAudio = streams.some(s => s?.codec_type === 'audio');
+      const vStream = streams.find(s => s?.codec_type === 'video');
+      const duration = Number(parsed?.format?.duration || 0);
+      return {
+        hasAudio,
+        duration: Number.isFinite(duration) ? duration : 0,
+        width: Number(vStream?.width || 0),
+        height: Number(vStream?.height || 0),
+      };
+    } catch (err: any) {
+      this.logger.warn(`[Muse Probe] Không thể chạy ffprobe cho ${path.basename(filePath)}: ${err?.message || err}`);
+      return null;
+    }
   }
 
   /**
@@ -1005,6 +1036,47 @@ export class ZTTeamImageController {
       throw new Error('Chưa có file video nào được tải lên');
     }
 
+    /** ZTTeam: Không thay video của bài đã đăng lên Facebook (video trên FB sẽ khác video trong hệ thống) */
+    const current = await this.prisma.ztteam_images.findUnique({ where: { id }, select: { is_posted: true, status: true } });
+    if (!current || current.is_posted || current.status === 'REMOVED') {
+      try { fs.unlinkSync(file.path); } catch {}
+      throw new BadRequestException(!current ? `Không tìm thấy bài viết ${id}`
+        : current.is_posted ? 'Bài viết đã đăng lên Facebook, không gắn video mới.' : 'Bài viết đã bị gỡ khỏi hàng chờ, không gắn video.');
+    }
+
+    /** ZTTeam: Chặn video Muse câm (NO_AUDIO) hoặc quá ngắn (FB Reels bóp đề xuất 0% >= 1k view) -> tự chuyển sang Hook Video có nhạc */
+    const requireAudio = process.env.ZTTEAM_MUSE_REQUIRE_AUDIO !== 'false';
+    const minDuration = Math.max(3, Number(process.env.ZTTEAM_MUSE_MIN_DURATION || 4.8));
+    const probe = await this.ztteam_probeMuseVideo(file.path);
+    if (probe && ((requireAudio && !probe.hasAudio) || (probe.duration > 0 && probe.duration < minDuration))) {
+      try { fs.unlinkSync(file.path); } catch {}
+      const reason = `audio=${probe.hasAudio}, duration=${probe.duration.toFixed(1)}s, ${probe.width}x${probe.height}`;
+      this.logger.warn(`[Muse Guard] Từ chối video Muse lỗi cho bài ${id} (${reason}) -> tự động render Hook Video có nhạc`);
+
+      const updated = await this.prisma.ztteam_images.update({
+        where: { id },
+        data: {
+          video_url: null,
+          video_status: 'PENDING',
+          video_engine: 'hook_image',
+          error_log: `[Muse Guard] Video Muse thiếu âm thanh/quá ngắn (${reason}) -> tự động chuyển Hook Video`,
+        },
+      });
+      this.eventEmitter.emit('image.updated', updated);
+
+      this.hookVideoService.ztteam_renderHookVideo(id, { forceRegenHook: true, videoEngine: 'hook_image' }).catch(err => {
+        this.logger.error(`[Muse Guard] Render Hook dự phòng cho bài ${id} lỗi: ${err.message}`);
+      });
+
+      return {
+        success: true,
+        fallback: 'hook_image',
+        message: `Video Muse không đạt chuẩn (${reason}), đã tự động chuyển sang render Hook Video có nhạc.`,
+        videoUrl: null,
+        post: updated,
+      };
+    }
+
     const videoUrl = `/storage/videos/${file.filename}`;
     const updated = await this.prisma.ztteam_images.update({
       where: { id },
@@ -1013,6 +1085,7 @@ export class ZTTeamImageController {
         video_status: 'COMPLETED',
         video_engine: 'muse',
         video_created_at: new Date(),
+        error_log: null,
       },
     });
 
@@ -1199,17 +1272,48 @@ export class ZTTeamImageController {
    */
   @Post(':id/fail-video')
   async ztteam_failVideo(@Param('id') id: string, @Body() body: { error?: string }) {
+    const current = await this.prisma.ztteam_images.findUnique({
+      where: { id },
+      select: { error_log: true, video_url: true, is_posted: true, status: true },
+    });
+    if (!current) throw new BadRequestException(`Không tìm thấy bài viết ${id}`);
+    /** Bài đã gỡ khỏi hàng chờ: giữ nguyên, không đưa lại hàng chờ */
+    if (current.status === 'REMOVED') return { success: true, removed: true };
+
+    /** ZTTeam: Đếm số lần Muse lỗi qua tiền tố "[Muse lần N]" trong error_log; quá giới hạn thì dùng video Hook */
+    const maxAttempts = Math.max(1, Number(process.env.ZTTEAM_MUSE_MAX_ATTEMPTS || 3));
+    const prev = /^\[Muse lần (\d+)\]/.exec(current.error_log || '');
+    const attempt = (prev ? Number(prev[1]) : 0) + 1;
+    const reason = (body.error || 'Muse Video Generation Failed').slice(0, 500);
+    const errorLog = `[Muse lần ${attempt}] Muse Video Error: ${reason}`;
+
+    const existingVideo = current.video_url
+      ? path.join(ztteam_getStorageRoot(), current.video_url.replace(/^\/storage\//, '').replace(/^[/\\]+/, ''))
+      : '';
+    const hasVideo = !!existingVideo && fs.existsSync(existingVideo);
+    const exhausted = attempt >= maxAttempts;
+
+    /** Chưa hết lượt -> PENDING để worker làm lại (xếp cuối hàng vì hàng đợi lấy theo updated_at cũ nhất) */
+    let videoStatus = exhausted ? 'FAILED' : 'PENDING';
+    if (exhausted && hasVideo) videoStatus = 'COMPLETED'; /** Giữ video Hook sẵn có */
+    if (current.is_posted) videoStatus = hasVideo ? 'COMPLETED' : 'FAILED';
+
     const updated = await this.prisma.ztteam_images.update({
       where: { id },
-      data: {
-        video_status: 'FAILED',
-        error_log: body.error ? `Muse Video Error: ${body.error}` : 'Muse Video Generation Failed',
-      },
+      data: { video_status: videoStatus, error_log: errorLog },
     });
-
     this.eventEmitter.emit('image.updated', updated);
 
-    return { success: true, post: updated };
+    if (exhausted && !hasVideo && !current.is_posted) {
+      this.logger.warn(`[Muse] Bài ${id} lỗi Muse ${attempt} lần -> render video Hook dự phòng`);
+      this.hookVideoService.ztteam_renderHookVideo(id, { forceRegenHook: true, videoEngine: 'hook_image' }).catch(err => {
+        this.logger.error(`[Muse] Render Hook dự phòng cho bài ${id} lỗi: ${err.message}`);
+      });
+    } else if (exhausted) {
+      this.logger.warn(`[Muse] Bài ${id} lỗi Muse ${attempt} lần -> giữ video sẵn có`);
+    }
+
+    return { success: true, attempt, maxAttempts, fallback: exhausted, post: updated };
   }
 
   /**

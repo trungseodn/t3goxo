@@ -33,7 +33,25 @@ export interface ZTTeamTierQuota {
   dailyShare: number;
 }
 
-export function ztteam_tierQuota(tier: ZTTeamPageTier, maxPerDay: number): ZTTeamTierQuota {
+/**
+ * ZTTeam: Thử nghiệm A/B từ 12/12/2026. Một nửa page nhóm A (chia cố định theo id) đăng 3 bài/ngày, nửa kia giữ 2.
+ * Dữ liệu 11/2026 từng cho thấy 3-4 bài/ngày làm view giảm, nên chỉ thử trên nửa nhóm A để so sánh.
+ * Tắt bằng env ZTTEAM_TIER_A3_EXPERIMENT=off.
+ */
+export const ZTTEAM_TIER_A3_MAX_POSTS = 3;
+
+export function ztteam_isTierA3Page(pageId: string | null | undefined): boolean {
+  if (!pageId || process.env.ZTTEAM_TIER_A3_EXPERIMENT === 'off') return false;
+  let hash = 0;
+  for (const char of pageId) hash = (hash * 31 + char.charCodeAt(0)) >>> 0;
+  return hash % 2 === 0;
+}
+
+export function ztteam_tierQuota(tier: ZTTeamPageTier, maxPerDay: number, pageId?: string | null): ZTTeamTierQuota {
+  if (tier === 'A' && ztteam_isTierA3Page(pageId)) {
+    const maxPosts = Math.max(maxPerDay, ZTTEAM_TIER_A3_MAX_POSTS);
+    return { maxPosts, windowHours: 20, dailyShare: maxPosts };
+  }
   if (tier === 'A') return { maxPosts: maxPerDay, windowHours: 20, dailyShare: maxPerDay };
   if (tier === 'C') return { maxPosts: 1, windowHours: 44, dailyShare: 0.5 };
   return { maxPosts: 1, windowHours: 20, dailyShare: 1 };
@@ -62,13 +80,20 @@ export function ztteam_computePageTiers(posts: readonly ZTTeamTierPost[], now: D
 }
 
 /** Page chỉ đăng 1 bài/ngày dùng khung muộn nhất trong ngày (tối New York), nơi bài lớn xuất hiện nhiều nhất. */
-export function ztteam_slotsForTier(tier: ZTTeamPageTier, scheduleTimes: readonly string[]): string[] {
-  if (tier === 'A' || scheduleTimes.length <= 1) return [...scheduleTimes];
+export function ztteam_slotsForTier(tier: ZTTeamPageTier, scheduleTimes: readonly string[], pageId?: string | null): string[] {
   const minutes = (time: string) => {
     const [hour, minute] = time.split(':').map(Number);
     return hour * 60 + minute;
   };
   const valid = scheduleTimes.filter(time => /^\d{1,2}:\d{1,2}$/.test(time.trim()));
+  if (tier === 'A' && ztteam_isTierA3Page(pageId) && valid.length === 2) {
+    /** Thêm khung sáng New York (~20:00 VN): sớm hơn khung trưa (00:30 VN + độ lệch của page) 4h30 */
+    const noon = valid.reduce((earliest, time) => (minutes(time) < minutes(earliest) ? time : earliest));
+    const morning = (minutes(noon) - 270 + 1440) % 1440;
+    const extra = `${String(Math.floor(morning / 60)).padStart(2, '0')}:${String(morning % 60).padStart(2, '0')}`;
+    return [...scheduleTimes, extra];
+  }
+  if (tier === 'A' || scheduleTimes.length <= 1) return [...scheduleTimes];
   if (valid.length === 0) return [...scheduleTimes];
   return [valid.reduce((latest, time) => (minutes(time) > minutes(latest) ? time : latest))];
 }

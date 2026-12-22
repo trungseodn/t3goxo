@@ -543,6 +543,201 @@ async function ztteam_processVideoJobOnMuse(job, target) {
   }
 }
 
+/** Hàm thực thi tạo 1 ảnh Avatar (1:1) hoặc Cover (16:9) trên Muse.ai */
+async function ztteam_processBrandingJobOnMuse(job, target) {
+  console.log(`\n========================================================`);
+  console.log(`🎨 [${WORKER_NAME}] BẮT ĐẦU XỬ LÝ JOB BRANDING: #${job.id}`);
+  console.log(`🌐 Hệ thống : ${target.name} (${target.url})`);
+  console.log(`📄 Fanpage  : ${job.pageName} (Loại: ${job.type.toUpperCase()} ${job.aspectRatio})`);
+  console.log(`========================================================`);
+
+  const localImagePath = path.join(TEMP_DIR, `job_brand_${job.id}.png`);
+  let browser = null;
+  let page = null;
+
+  try {
+    let imageRendered = false;
+    let base64Data = null;
+
+    browser = await puppeteer.connect({
+      browserURL: CHROME_DEBUG_URL,
+      defaultViewport: null,
+      protocolTimeout: 600000,
+    });
+
+    const pages = await browser.pages();
+    page = pages.find(p => p.url().includes('muse.ai')) || pages[0];
+    if (!page) {
+      page = await browser.newPage();
+    }
+    await page.bringToFront();
+
+    // Làm mới tab Muse.ai
+    console.log(`🔄 [${WORKER_NAME}] Đang làm mới tab Muse.ai...`);
+    await page.goto('https://muse.ai/', { waitUntil: 'domcontentloaded', timeout: 45000 });
+    await page.waitForSelector('textarea', { timeout: 25000 });
+    await new Promise(r => setTimeout(r, 1500));
+
+    // Đóng dấu DOM các ảnh cũ
+    await page.evaluate(() => {
+      document.querySelectorAll('img, video, [data-message-author-role="assistant"], .prose').forEach(el => {
+        el.setAttribute('data-ztteam-old', 'true');
+      });
+    });
+
+    // Dán prompt
+    console.log(`✍️ [${WORKER_NAME}] Đang dán câu lệnh tạo ${job.type.toUpperCase()} (${job.aspectRatio})...`);
+    const textarea = await page.$('textarea');
+    if (!textarea) throw new Error('Không tìm thấy ô textarea để nhập prompt');
+    await textarea.click();
+
+    await page.evaluate((fullPrompt) => {
+      const ta = document.querySelector('textarea');
+      if (!ta) return;
+      ta.focus();
+      const proto = Object.getPrototypeOf(ta);
+      const setter = Object.getOwnPropertyDescriptor(proto, 'value')?.set || Object.getOwnPropertyDescriptor(window.HTMLTextAreaElement.prototype, 'value')?.set;
+      if (setter) {
+        setter.call(ta, fullPrompt);
+      } else {
+        ta.value = fullPrompt;
+      }
+      ta.dispatchEvent(new Event('input', { bubbles: true }));
+      ta.dispatchEvent(new Event('change', { bubbles: true }));
+      document.execCommand('insertText', false, ' ');
+      document.execCommand('delete', false, null);
+    }, job.prompt);
+    await new Promise(r => setTimeout(r, 1000));
+
+    // Bấm nút gửi
+    console.log(`🚀 [${WORKER_NAME}] Đang bấm gửi prompt tạo ảnh...`);
+    await page.evaluate(() => {
+      const allButtons = Array.from(document.querySelectorAll('button'));
+      let targetBtn = allButtons.find(b => {
+        if (b.disabled) return false;
+        const aria = (b.getAttribute('aria-label') || '').toLowerCase();
+        const title = (b.getAttribute('title') || '').toLowerCase();
+        const text = (b.innerText || '').toLowerCase();
+        return aria.includes('gửi') || aria.includes('send') || title.includes('gửi') || title.includes('send') || text.includes('gửi') || text.includes('send');
+      });
+      if (targetBtn) targetBtn.click();
+    });
+
+    // Chờ tin nhắn bay
+    await new Promise(r => setTimeout(r, 3000));
+
+    // Đánh dấu ranh giới prompt
+    await page.evaluate((snippet) => {
+      const allDivs = Array.from(document.querySelectorAll('[data-message-author-role="user"], div'));
+      const pDiv = allDivs.find(d => (d.innerText || '').includes(snippet) && !d.querySelector('textarea'));
+      if (pDiv) pDiv.setAttribute('data-ztteam-brand-prompt', 'true');
+    }, job.prompt.slice(0, 30));
+
+    // Chờ sinh ảnh (tối đa 4 phút)
+    console.log(`⏳ [${WORKER_NAME}] Đang chờ Muse.ai vẽ ảnh ${job.type} (${job.aspectRatio})...`);
+    const timeoutMs = 240000;
+    const startTime = Date.now();
+
+    while (Date.now() - startTime < timeoutMs) {
+      await new Promise(r => setTimeout(r, 3000));
+      const elapsedSec = Math.round((Date.now() - startTime) / 1000);
+
+      const check = await page.evaluate(() => {
+        const assistantBubbles = Array.from(document.querySelectorAll('[data-message-author-role="assistant"], .prose')).filter(el => {
+          return el.getAttribute('data-ztteam-old') !== 'true';
+        });
+
+        // Kiểm tra đang tạo
+        const isGenerating = document.querySelector('button[aria-label*="dừng" i], button[aria-label*="stop" i]') !== null ||
+          assistantBubbles.some(b => (b.innerText || '').toLowerCase().includes('đang tạo') || (b.innerText || '').toLowerCase().includes('generating'));
+
+        // Tìm ảnh mới sinh (loại trừ icon, avatar người dùng, icon < 100px)
+        const promptEl = document.querySelector('[data-ztteam-brand-prompt="true"]');
+        const allImgs = Array.from(document.querySelectorAll('img')).filter(img => {
+          if (img.getAttribute('data-ztteam-old') === 'true') return false;
+          if (img.width < 150 || img.height < 150) return false;
+          if (img.closest('.rounded-full')) return false;
+          if (promptEl && !(promptEl.compareDocumentPosition(img) & Node.DOCUMENT_POSITION_FOLLOWING)) return false;
+          return true;
+        });
+
+        const targetImg = allImgs.length > 0 ? allImgs[allImgs.length - 1] : null;
+        const isReady = targetImg && targetImg.complete && targetImg.naturalWidth > 200 && !isGenerating;
+
+        return {
+          isReady: !!isReady,
+          hasImg: !!targetImg,
+          imgSrc: targetImg ? targetImg.src : null,
+          isGenerating,
+        };
+      });
+
+      if (check.isReady && check.imgSrc) {
+        console.log(`\n🎉 [${WORKER_NAME}] Đã vẽ xong ảnh ${job.type} sau ${elapsedSec}s!`);
+        imageRendered = true;
+
+        // Trích xuất ảnh dưới dạng base64
+        base64Data = await page.evaluate(async (imgSrc) => {
+          try {
+            const resp = await fetch(imgSrc);
+            const blob = await resp.blob();
+            return new Promise((resolve) => {
+              const reader = new FileReader();
+              reader.onloadend = () => resolve(reader.result);
+              reader.readAsDataURL(blob);
+            });
+          } catch (e) {
+            return null;
+          }
+        }, check.imgSrc);
+        break;
+      }
+
+      process.stdout.write(`\r   ⏱️ [${WORKER_NAME}] Đang vẽ ảnh ${job.type}: ${elapsedSec}s | Đang tạo: ${check.isGenerating ? 'CÒN' : 'XONG'} | Phát hiện ảnh: ${check.hasImg ? 'CÓ' : 'Chưa'}...`);
+    }
+
+    if (!imageRendered || !base64Data) {
+      throw new Error(`Quá thời gian chờ vẽ ảnh ${job.type} trên Muse.ai`);
+    }
+
+    const buffer = Buffer.from(base64Data.split(',')[1], 'base64');
+    fs.writeFileSync(localImagePath, buffer);
+    console.log(`✅ [${WORKER_NAME}] Đã lưu ảnh thành công: ${(buffer.length / 1024).toFixed(1)} KB`);
+
+    // Tải ảnh lên hệ thống
+    console.log(`🚀 [${WORKER_NAME}] Đang gửi ảnh lên ${target.name}...`);
+    const formData = new FormData();
+    formData.append('image', fs.createReadStream(localImagePath));
+
+    const uploadRes = await axios.post(`${target.url}/api/facebook/branding/${job.id}/attach-image`, formData, {
+      headers: { ...formData.getHeaders() },
+      maxContentLength: Infinity,
+      maxBodyLength: Infinity,
+      timeout: 60000,
+    });
+
+    console.log(`========================================================`);
+    console.log(`🎉 HOÀN TẤT THÀNH CÔNG ${job.type.toUpperCase()} CHO PAGE "${job.pageName}"!`);
+    console.log(`📸 Image URL: ${uploadRes.data.imageUrl}`);
+    console.log(`========================================================\n`);
+
+    await ztteam_cooldown(15, 'Đã hoàn tất ảnh Branding');
+  } catch (err) {
+    console.error(`\n❌ [${WORKER_NAME}] LỖI KHI XỬ LÝ BRANDING JOB #${job.id}:`, err.message);
+    try {
+      await axios.post(`${target.url}/api/facebook/branding/${job.id}/error`, { error: err.message });
+    } catch (e) {}
+    await ztteam_cooldown(15, 'Nghỉ sau lỗi tạo ảnh branding');
+  } finally {
+    if (browser) {
+      try { browser.disconnect(); } catch (e) {}
+    }
+    if (fs.existsSync(localImagePath)) {
+      try { fs.unlinkSync(localImagePath); } catch (e) {}
+    }
+  }
+}
+
 /** Vòng lặp chính luân phiên thăm dò hàng đợi từ hệ thống */
 async function ztteam_workerLoop() {
   if (isProcessing) return;
@@ -559,7 +754,24 @@ async function ztteam_workerLoop() {
     const target = VPS_TARGETS[currentTargetIndex];
     currentTargetIndex = (currentTargetIndex + 1) % VPS_TARGETS.length;
 
-    /** 3. Hỏi hệ thống xem có job tạo video không */
+    /** 3a. Ưu tiên kiểm tra có job tạo Ảnh Bìa / Avatar (Branding) không */
+    try {
+      const brandRes = await axios.get(`${target.url}/api/facebook/branding/pending-job?workerName=${encodeURIComponent(WORKER_NAME)}`, { timeout: 10000 });
+      if (brandRes.data && brandRes.data.hasJob && brandRes.data.job) {
+        isProcessing = true;
+        console.log(`\n🎯 [${WORKER_NAME}] Phát hiện job Branding từ [${target.name}]: Job #${brandRes.data.job.id} (${brandRes.data.job.type.toUpperCase()})`);
+        try {
+          await ztteam_processBrandingJobOnMuse(brandRes.data.job, target);
+        } finally {
+          isProcessing = false;
+        }
+        return;
+      }
+    } catch (e) {
+      // Bỏ qua nếu endpoint branding chưa có job
+    }
+
+    /** 3b. Hỏi hệ thống xem có job tạo video không */
     const res = await axios.get(`${target.url}/api/image/pending-video?auto=true`, { timeout: 10000 });
     if (res.data && res.data.hasJob && res.data.job) {
       isProcessing = true;

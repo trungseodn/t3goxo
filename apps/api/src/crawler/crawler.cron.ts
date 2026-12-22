@@ -162,8 +162,12 @@ export class ZTTeamCrawlerCron implements OnApplicationBootstrap {
         const feed = await this.rssParser.parseURL(pageUrl);
         if (feed.items && feed.items.length > 0) {
           const baseUrl = new URL(pageUrl);
+          /** Feed có thể nằm ở tên miền phụ khác trang bài (VD: moxie.foxnews.com -> www.foxnews.com): nhận cả tên miền ghi trong <link> của feed */
+          let channelHost = '';
+          try { channelHost = feed.link ? new URL(feed.link).hostname : ''; } catch { channelHost = ''; }
           for (const item of feed.items) {
-            if (item.link && this.fetcherService.ztteam_isArticleUrl(item.link, baseUrl.hostname)) {
+            if (item.link && (this.fetcherService.ztteam_isArticleUrl(item.link, baseUrl.hostname)
+              || (!!channelHost && this.fetcherService.ztteam_isArticleUrl(item.link, channelHost)))) {
               extractedSet.add(item.link);
               if (extractedSet.size >= 15) break;
             }

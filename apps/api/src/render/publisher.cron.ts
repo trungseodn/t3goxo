@@ -249,9 +249,9 @@ export class ZTTeamPublisherCron {
          * ZTTeam: Giới hạn cứng số bài/page trong 24h gần nhất. Dữ liệu 11/2026 cho thấy khi tăng
          * từ ~2 lên 3-4 bài/page/ngày, trung vị view giảm ~10 lần (Facebook chia nhỏ phân phối).
          */
-        /** Nhịp đăng theo nhóm hiệu quả của page (A: 2 bài/ngày, B: 1 bài/ngày, C: 1 bài/2 ngày) */
+        /** Nhịp đăng theo nhóm hiệu quả của page (A: 2 bài/ngày, nửa nhóm A thử 3 bài/ngày; B: 1 bài/ngày; C: 1 bài/2 ngày) */
         const pageTier = ztteam_tierOf(pageTiers, pageId);
-        const tierQuota = ztteam_tierQuota(pageTier, ZTTEAM_MAX_POSTS_PER_PAGE_PER_DAY);
+        const tierQuota = ztteam_tierQuota(pageTier, ZTTEAM_MAX_POSTS_PER_PAGE_PER_DAY, pageId);
         const dayAgo = new Date(now.getTime() - tierQuota.windowHours * 60 * 60 * 1000);
         const [reelsLast24h, imagesLast24h] = await Promise.all([
           this.prisma.ztteam_reels.count({ where: { page_id: pageId, is_posted: true, posted_at: { gte: dayAgo } } }),
@@ -269,7 +269,7 @@ export class ZTTeamPublisherCron {
         let slotDiffMinutes = 0;
 
         if (schedule_mode === 'fixed') {
-          const scheduleTimes = ztteam_slotsForTier(pageTier, Array.isArray(schedule_fixed_times) ? schedule_fixed_times : []);
+          const scheduleTimes = ztteam_slotsForTier(pageTier, Array.isArray(schedule_fixed_times) ? schedule_fixed_times : [], pageId);
           const dueSlotMs = ztteam_getDueFixedPublishSlot(scheduleTimes, now, lastPostTime);
           if (dueSlotMs !== null) {
             shouldPublish = true;

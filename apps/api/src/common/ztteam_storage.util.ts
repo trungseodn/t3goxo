@@ -33,6 +33,10 @@ export function ztteam_getBgmPath(...subpaths: string[]): string {
   return path.join(ztteam_getStorageRoot(), 'bgm', ...subpaths);
 }
 
+export function ztteam_getBrandingPath(...subpaths: string[]): string {
+  return path.join(ztteam_getStorageRoot(), 'branding', ...subpaths);
+}
+
 export function ztteam_ensureStorageDirs(): void {
   const root = ztteam_getStorageRoot();
   const dirs = [
@@ -44,6 +48,7 @@ export function ztteam_ensureStorageDirs(): void {
     path.join(root, 'youtube'),
     path.join(root, 'videos'),
     path.join(root, 'bgm'),
+    path.join(root, 'branding'),
   ];
   for (const dir of dirs) {
     if (!fs.existsSync(dir)) {

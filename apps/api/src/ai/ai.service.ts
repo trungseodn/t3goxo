@@ -531,8 +531,9 @@ CRITERIA:
   * True crime, homicide, murders, assault, shootings, robbery, police investigations, arrests, trials, courtroom sentencing, prison/execution, death penalty.
   * Accidents & disasters: Plane, helicopter, jet, car, boat, train crashes; structural collapses, explosion, fires.
   * Emergency search & rescue operations, missing person searches, fraud/scam rings busted.
-  * Weather & natural disasters: Fatal/devastating storms, landslides, floods, earthquakes.
-  * Serious public safety incidents, official inquest findings.
+  * Weather & natural disasters: Fatal/devastating storms, landslides, floods, earthquakes, severe weather alerts affecting large areas.
+  * Serious public safety incidents, official inquest findings, health/product recalls, major legal/government/policy rulings.
+  * Notable sudden deaths, obituaries of well-known public figures/icons, or major US breaking national/local news of broad public interest.
 
 - NOT_NEWS (isNews: false):
   * Animal / pet stories: Horse memorials, baby sea turtles, puppy/kitten rescue, animal tributes.
@@ -1172,7 +1173,7 @@ CRITICAL REQUIREMENTS:
   }
 
   /**
-   * ZTTeam: Sáng tạo prompt chuẩn cho Avatar (1:1) và Cover (16:9) bám sát chủ đề Story và chèn tên Page vào cả 2 ảnh
+   * ZTTeam: Sáng tạo prompt chuẩn cho Avatar (1:1) và Cover (16:9) bám sát chủ đề Story/News và chèn tên Page vào cả 2 ảnh
    */
   async ztteam_generateBrandingPrompts(params: {
     pageName: string;
@@ -1180,23 +1181,129 @@ CRITICAL REQUIREMENTS:
     siteUrl?: string | null;
     tags?: string[];
     recentTitles?: string[];
-  }): Promise<{ avatarPrompt: string; coverPrompt: string }> {
+  }): Promise<{ avatarPrompt: string; coverPrompt: string; topic: string }> {
     const { pageName } = params;
+    const titlesText = (params.recentTitles || []).join(' ').toLowerCase();
+    const site = (params.siteUrl || '').toLowerCase();
+    const pName = (pageName || '').toLowerCase();
 
-    /**
-     * ZTTeam: Cấu trúc câu lệnh chuẩn bám sát yêu cầu:
-     * - Page làm chuyên đề Story
-     * - Lấy tên Fanpage "${pageName}"
-     * - Chèn tên Page vào cả 2 ảnh theo phong cách typography nghệ thuật / tiêu đề thương hiệu
-     */
-    const avatarPrompt = `This Facebook page is dedicated to story content. Based on the page name "${pageName}", create a compelling 1:1 square avatar profile picture that represents the storytelling theme. Clearly and beautifully integrate the exact brand name text "${pageName}" in stylish, modern typography into the artwork, dramatic cinematic lighting, rich emotional atmosphere, 8k resolution, photorealistic.`;
+    let topicDesc = 'compelling emotional storytelling, heartwarming human moments and life lessons';
+    let visualStyle = 'cinematic warm lighting, emotional depth, rich storytelling atmosphere, 8k resolution, photorealistic';
+    let topicName = 'Emotional Stories';
 
-    const coverPrompt = `This Facebook page is dedicated to story content. Based on the page name "${pageName}", create a breathtaking cinematic 16:9 cover banner that captures the mood and atmosphere of this storytelling page. Prominently display the exact page title text "${pageName}" in bold, elegant cinematic typography across the banner, immersive atmospheric depth, rich storytelling lighting, 8k resolution.`;
+    if (
+      site.includes('imsb.info') || site.includes('mv.imsb.info') ||
+      titlesText.includes('police') || titlesText.includes('crime') || titlesText.includes('arrest') ||
+      titlesText.includes('killed') || titlesText.includes('dies') || titlesText.includes('crash') ||
+      pName.includes('news') || pName.includes('wire') || pName.includes('hub') || pName.includes('chronicle')
+    ) {
+      topicDesc = 'breaking news, investigative journalism, legal cases, and major world events';
+      visualStyle = 'modern newsroom broadcast aesthetic, dramatic blue and titanium lighting, high-tech journalism studio, sharp contrast, 8k resolution, photorealistic';
+      topicName = 'Breaking News & Crime';
+    } else if (
+      site.includes('an.imsb.info') || titlesText.includes('dog') || titlesText.includes('cat') ||
+      titlesText.includes('rescue') || titlesText.includes('puppy') || titlesText.includes('kitten') ||
+      titlesText.includes('horse') || pName.includes('pet') || pName.includes('paws') || pName.includes('animal')
+    ) {
+      topicDesc = 'heartwarming animal rescue, loyal pets, heroic wildlife encounters, and unconditional love';
+      visualStyle = 'golden hour sunlight, deeply emotional animal portraiture, touching warmth, 8k resolution, photorealistic masterpiece';
+      topicName = 'Animal Rescue & Pets';
+    } else if (titlesText.includes('car') || titlesText.includes('racing') || titlesText.includes('supercar') || site.includes('car')) {
+      topicDesc = 'automotive excellence, supercars, precision engineering, and road culture';
+      visualStyle = 'sleek automotive studio lighting, carbon fiber accents, dynamic motion reflection, 8k resolution, photorealistic';
+      topicName = 'Automotive & Cars';
+    }
+
+    const avatarPrompt = `Create an elite 1:1 square avatar profile picture for Facebook page "${pageName}". The theme is ${topicDesc}. Feature a bold iconic central emblem or character artwork representing this niche. Prominently and stylishly incorporate the exact brand name "${pageName}" in clean modern typography, ${visualStyle}.`;
+
+    const coverPrompt = `Create a breathtaking cinematic 16:9 wide cover banner for Facebook page "${pageName}". The theme is ${topicDesc}. Wide panoramic composition with rich environmental storytelling. Elegantly integrate the exact page title "${pageName}" in bold, cinematic typography across the banner, ${visualStyle}.`;
 
     return {
       avatarPrompt,
       coverPrompt,
+      topic: topicName,
     };
+  }
+
+  /**
+   * ZTTeam: Tác vụ độc lập sinh Page Bio & About Description 100% tiếng Anh chuẩn bản ngữ theo chủ đề
+   */
+  async ztteam_generatePageDescription(params: {
+    pageName: string;
+    category?: string | null;
+    siteUrl?: string | null;
+    tags?: string[];
+    recentTitles?: string[];
+  }): Promise<{ bio: string; description: string; topic: string }> {
+    const settings = await this.getSettings();
+    const { pageName, category, siteUrl, tags, recentTitles } = params;
+
+    const combinedContext = [
+      `Page Name: ${pageName}`,
+      category ? `Category: ${category}` : '',
+      tags?.length ? `Tags: ${tags.join(', ')}` : '',
+      siteUrl ? `Connected Website: ${siteUrl}` : '',
+      recentTitles?.length ? `Recent Topics/Articles: ${recentTitles.slice(0, 5).join(' | ')}` : ''
+    ].filter(Boolean).join('\n');
+
+    const promptText = `You are an elite US social media strategist and brand copywriter.
+Write an authentic, highly engaging Facebook Page "Bio" and "About/Description" in 100% Native American English for the following Facebook page:
+
+${combinedContext}
+
+REQUIREMENTS:
+1. "bio": A short, catchy punchline under 100 characters (max 15 words) suitable for the Facebook mobile Bio section.
+2. "description": 2-3 engaging, professional sentences (150 - 250 characters total) describing what viewers will find on this page, emphasizing trustworthiness and community.
+3. 100% English only. Tone must perfectly fit the niche (e.g. serious/authoritative for breaking news, warm/inspiring for rescue stories).
+4. Output STRICT JSON format only:
+{
+  "topic": "<brief 2-3 words niche name, e.g. Breaking News & Crime / Animal Rescue Stories>",
+  "bio": "<bio text under 100 chars>",
+  "description": "<about text 150-250 chars>"
+}`;
+
+    try {
+      let rawJson = '';
+      if (settings.activeProvider === 'gemini' && settings.geminiKey) {
+        rawJson = await this.ztteam_callGeminiWithFallback(settings.geminiKey, promptText, {
+          temperature: 0.7,
+          jsonMode: true,
+        });
+      } else {
+        const OpenAI = require('openai').default;
+        const isDeepseek = settings.activeProvider === 'deepseek' && settings.deepseekKey;
+        const rawKey = isDeepseek ? settings.deepseekKey : settings.openaiKey;
+        const apiKey = (rawKey || '').trim();
+        const baseURL = isDeepseek ? 'https://api.deepseek.com' : undefined;
+        const modelName = isDeepseek ? 'deepseek-chat' : 'gpt-4o-mini';
+
+        if (!apiKey) throw new Error(`Missing API Key for AI provider`);
+
+        const openai = new OpenAI({ apiKey, baseURL });
+        const response = await openai.chat.completions.create({
+          model: modelName,
+          messages: [{ role: 'user', content: promptText }],
+          response_format: { type: 'json_object' },
+          max_tokens: 300,
+          temperature: 0.7,
+        });
+        rawJson = response.choices[0]?.message?.content?.trim() || '{}';
+      }
+
+      const parsed = JSON.parse(rawJson);
+      return {
+        topic: parsed.topic || 'Stories & Community',
+        bio: (parsed.bio || `Welcome to ${pageName}. Inspiring stories and daily updates.`).slice(0, 100),
+        description: (parsed.description || `${pageName} brings you the most compelling stories and community updates from around the world. Follow us to never miss an update!`).slice(0, 300),
+      };
+    } catch (err: any) {
+      this.logger.error(`Error generating page description for ${pageName}: ${err.message}`);
+      return {
+        topic: 'Stories & Community',
+        bio: `Real stories, daily moments, and inspiring updates. Welcome to ${pageName}!`.slice(0, 100),
+        description: `Welcome to ${pageName}! We share compelling stories, daily updates, and memorable moments from across the world. Follow our page and join our growing community!`.slice(0, 255),
+      };
+    }
   }
 
   /**

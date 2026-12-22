@@ -5,6 +5,8 @@ import { parseHTML } from "linkedom";
 import * as fs from 'fs';
 import * as path from 'path';
 import { ztteam_getSourceOriginalsPath } from '../common/ztteam_storage.util';
+import { ztteam_isFoxNewsUrl, ztteam_stripFoxBoilerplateHtml, ztteam_stripFoxBoilerplateText } from './fox-boilerplate';
+import { ztteam_stripPromoBoilerplateHtml, ztteam_stripPromoBoilerplateText } from './promo-boilerplate';
 
 export interface ZTTeamFetchResult {
   title: string;
@@ -506,6 +508,13 @@ export class ZTTeamFetcherService {
 
       $('script, style, noscript, iframe, form, button, nav, header, footer, .sharedaddy, .ads, [data-widget-id], .author-box, .social-share, time, .breadcrumbs').remove();
 
+      /** Fox News: bỏ dòng "listen to", link bài liên quan IN HOA, lời kêu gọi và tiểu sử phóng viên */
+      if (ztteam_isFoxNewsUrl(baseUrl)) {
+        ztteam_stripFoxBoilerplateHtml($);
+      }
+      /** Khối quảng bá app/mạng xã hội/newsletter của báo nguồn (VD NY Post bản California) */
+      ztteam_stripPromoBoilerplateHtml($);
+
       $('img').each((_, el) => {
         /** Ưu tiên lấy URL ảnh thực sự, bỏ qua các ảnh placeholder 1x1 hoặc base64 data: */
         const candidateAttrs = [
@@ -758,6 +767,10 @@ export class ZTTeamFetcherService {
         content = clone.text().replace(/\t/g, ' ').replace(/[ ]{2,}/g, ' ').replace(/\. ([A-Z])/g, '.\n\n$1').trim();
       }
       content = this.ztteam_cleanStoryContent(content);
+      if (ztteam_isFoxNewsUrl(url)) {
+        content = ztteam_stripFoxBoilerplateText(content);
+      }
+      content = ztteam_stripPromoBoilerplateText(content);
 
       let images: string[] = [];
       const content$ = cheerio.load(contentHtml);

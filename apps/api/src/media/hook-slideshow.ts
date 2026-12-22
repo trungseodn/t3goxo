@@ -112,6 +112,8 @@ export async function ztteam_prepareHookArticleSlides(
     if (slides.length >= 3 || signal.aborted) break;
     try {
       const bytes = await download(url, 5_000_000, signal);
+      /** Ảnh thật luôn > 8KB; ảnh nhỏ hơn là placeholder (VD: khung đen phủ video của NYPost, 480x360 ~2KB) */
+      if (bytes.length < 8 * 1024) continue;
       const picture = sharp(bytes, { limitInputPixels: 24_000_000 });
       const metadata = await picture.metadata();
       const width = metadata.width || 0;

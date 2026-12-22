@@ -72,10 +72,27 @@ model ztteam_pages {
   default_image_template_id String?
   is_active                 Boolean  @default(true)
   cover_url                 String?
-  branding_avatar_url       String?
-  branding_cover_url        String?
-  branding_avatar_prompt    String?  @db.Text
-  branding_cover_prompt     String?  @db.Text
+  branding_avatar_url           String?
+  branding_cover_url            String?
+  branding_avatar_prompt        String?  @db.Text
+  branding_cover_prompt         String?  @db.Text
+  branding_avatar_status        String?  @default("NONE") /** 'NONE' | 'PENDING' | 'PROCESSING' | 'COMPLETED' | 'FAILED' */
+  branding_cover_status         String?  @default("NONE") /** 'NONE' | 'PENDING' | 'PROCESSING' | 'COMPLETED' | 'FAILED' */
+  branding_status               String?  @default("NONE") /** NONE | PENDING | PROCESSING | COMPLETED | FAILED */
+  branding_type                 String?  @default("both") /** both | avatar | cover */
+  branding_theme                String?  @default("story_narrative")
+  branding_custom_avatar_prompt String?  @db.Text
+  branding_custom_cover_prompt  String?  @db.Text
+  branding_bio                  String?  @db.Text
+  branding_description          String?  @db.Text
+  branding_custom_bio_template  String?  @db.Text
+  branding_custom_desc_template String?  @db.Text
+  branding_auto_apply           Boolean? @default(true)
+  branding_error                String?  @db.Text
+  branding_updated_at           DateTime?
+  page_bio                      String?  @db.Text
+  page_description              String?  @db.Text
+  description_status            String?  @default("NONE") /** 'NONE' | 'GENERATED' | 'SYNCED_FB' */
   
   /** Tab 1 & 2 */
   tags                           String[] @default([])
@@ -119,7 +136,29 @@ model ztteam_pages {
   reel_history              ztteam_reel_history[]
   images                    ztteam_images[]
   image_history             ztteam_image_history[]
+  branding_jobs             ztteam_branding_jobs[]
   youtube_settings          ztteam_page_youtube_settings?
+}
+
+model ztteam_branding_jobs {
+  id                    String        @id @default(uuid())
+  page_id               String
+  type                  String        /** 'avatar' | 'cover' */
+  aspect_ratio          String        /** '1:1' | '16:9' */
+  prompt                String        @db.Text
+  status                String        @default("PENDING") /** 'PENDING' | 'PROCESSING' | 'COMPLETED' | 'FAILED' */
+  result_url            String?
+  local_path            String?
+  error_log             String?
+  worker_name           String?
+  auto_apply_facebook   Boolean       @default(false)
+  created_at            DateTime      @default(now())
+  updated_at            DateTime      @updatedAt
+
+  page                  ztteam_pages  @relation(fields: [page_id], references: [id], onDelete: Cascade)
+
+  @@index([status, created_at])
+  @@index([page_id])
 }
 
 model ztteam_page_sources {

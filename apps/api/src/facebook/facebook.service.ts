@@ -10,6 +10,15 @@ import { ztteam_getGoldenTimesVN, ztteam_getStaggerOffsetMinutes, ztteam_addMinu
 @Injectable()
 export class ZTTeamFacebookService {
   private readonly logger = new Logger(ZTTeamFacebookService.name);
+  private lastBrandingWorkerPingAt: Date | null = null;
+  private lastBrandingWorkerName: string | null = null;
+
+  ztteam_recordBrandingWorkerHeartbeat(workerName?: string) {
+    this.lastBrandingWorkerPingAt = new Date();
+    if (workerName) this.lastBrandingWorkerName = workerName;
+    return { success: true, timestamp: this.lastBrandingWorkerPingAt };
+  }
+
   private readonly API_VERSION = 'v25.0';
 
   constructor(
@@ -489,6 +498,14 @@ export class ZTTeamFacebookService {
         internalId: p.id,
         name: p.name,
         avatar: (p as any).branding_avatar_url || p.avatar,
+        cover_url: (p as any).branding_cover_url || (p as any).cover_url || null,
+        branding_avatar_status: (p as any).branding_avatar_status || 'NONE',
+        branding_cover_status: (p as any).branding_cover_status || 'NONE',
+        branding_avatar_url: (p as any).branding_avatar_url || null,
+        branding_cover_url: (p as any).branding_cover_url || null,
+        page_bio: (p as any).page_bio || null,
+        page_description: (p as any).page_description || null,
+        description_status: (p as any).description_status || 'NONE',
         category: p.category,
         followersCount: p.follower_count,
         isActive: p.is_active,
@@ -730,8 +747,30 @@ export class ZTTeamFacebookService {
         internalId: p.id,
         name: p.name,
         category: p.category,
+        brandingAvatarUrl: (p as any).branding_avatar_url || null,
+        brandingCoverUrl: (p as any).branding_cover_url || null,
+        brandingStatus: (p as any).branding_status || 'NONE',
+        brandingType: (p as any).branding_type || 'both',
+        brandingTheme: (p as any).branding_theme || 'story_narrative',
+        brandingAvatarPrompt: (p as any).branding_custom_avatar_prompt || (p as any).branding_avatar_prompt || null,
+        brandingCoverPrompt: (p as any).branding_custom_cover_prompt || (p as any).branding_cover_prompt || null,
+        brandingError: (p as any).branding_error || null,
+        brandingBio: (p as any).branding_bio || null,
+        brandingDescription: (p as any).branding_description || null,
+        brandingCustomBioTemplate: (p as any).branding_custom_bio_template || null,
+        brandingCustomDescTemplate: (p as any).branding_custom_desc_template || null,
+        hasCustomAvatar: !!(p as any).branding_avatar_url,
+        hasCustomCover: !!(p as any).branding_cover_url,
         followersCount: p.follower_count,
         avatar: (p as any).branding_avatar_url || p.avatar,
+        cover_url: (p as any).branding_cover_url || (p as any).cover_url || null,
+        branding_avatar_status: (p as any).branding_avatar_status || 'NONE',
+        branding_cover_status: (p as any).branding_cover_status || 'NONE',
+        branding_avatar_url: (p as any).branding_avatar_url || null,
+        branding_cover_url: (p as any).branding_cover_url || null,
+        page_bio: (p as any).page_bio || null,
+        page_description: (p as any).page_description || null,
+        description_status: (p as any).description_status || 'NONE',
         accountType: p.fb_account.business_id ? (p.fb_account.account_type || 'SYSTEM_USER') : 'PERSONAL',
         businessId: p.fb_account.business_id,
         businessName: p.fb_account.business_name || (p.fb_account.business_id ? 'Doanh Nghiệp BM' : 'Tài Khoản Cá Nhân'),
@@ -742,6 +781,7 @@ export class ZTTeamFacebookService {
         isActive: p.is_active,
         tags: p.tags,
         postFormat: p.post_format,
+        videoEngine: (p as any).video_engine || 'hook_image',
         scheduleMode: p.schedule_mode,
         autoPublishEnabled: p.auto_publish_enabled,
         autoCreateEnabled: p.auto_create_enabled,
@@ -839,7 +879,12 @@ export class ZTTeamFacebookService {
         avatarPrompt: (page as any).branding_avatar_prompt || null,
         coverUrl: (page as any).branding_cover_url || (page as any).cover_url || null,
         coverPrompt: (page as any).branding_cover_prompt || null,
+        brandingAvatarStatus: (page as any).branding_avatar_status || 'NONE',
+        brandingCoverStatus: (page as any).branding_cover_status || 'NONE',
       },
+      page_bio: (page as any).page_bio || '',
+      page_description: (page as any).page_description || '',
+      description_status: (page as any).description_status || 'NONE',
       post_format: page.post_format,
       video_engine: (page as any).video_engine || 'hook_image',
       default_bgm: (page as any).default_bgm || null,
@@ -1143,6 +1188,39 @@ export class ZTTeamFacebookService {
   /**
    * ZTTeam: Áp dụng Lịch Đăng & Kiểu Tạo Video Hàng Loạt (Rải lệch 2 phút từng Page)
    */
+  /** ZTTeam: Đổi engine tạo video hàng loạt (theo Page đã chọn hoặc theo BM), chỉ cập nhật video_engine */
+  async ztteam_bulkSetVideoEngine(
+    userId: string,
+    data: { pageIds: string[]; videoEngine: 'hook_image' | 'text_story' | 'muse' }
+  ) {
+    const { pageIds, videoEngine } = data || ({} as any);
+    if (!pageIds || pageIds.length === 0) {
+      throw new BadRequestException('Vui lòng chọn ít nhất 1 Fanpage');
+    }
+    if (!['hook_image', 'text_story', 'muse'].includes(videoEngine)) {
+      throw new BadRequestException('Engine video không hợp lệ');
+    }
+
+    const pages = await this.prisma.ztteam_pages.findMany({
+      where: {
+        OR: [{ id: { in: pageIds } }, { fb_page_id: { in: pageIds } }],
+        fb_account: { owner_user_id: userId },
+      },
+      select: { id: true },
+    });
+    if (pages.length === 0) {
+      throw new BadRequestException('Không tìm thấy Fanpage hợp lệ');
+    }
+
+    const result = await this.prisma.ztteam_pages.updateMany({
+      where: { id: { in: pages.map(p => p.id) } },
+      data: { video_engine: videoEngine },
+    });
+    this.logger.log(`[Bulk Video Engine] Đổi ${result.count} Fanpage sang engine "${videoEngine}"`);
+
+    return { success: true, count: result.count, videoEngine };
+  }
+
   async ztteam_bulkApplySchedule(
     userId: string,
     data: {
@@ -2632,6 +2710,8 @@ export class ZTTeamFacebookService {
     coverUrl?: string;
     avatarLocalPath?: string;
     coverLocalPath?: string;
+    bio?: string;
+    description?: string;
   }) {
     const page = await this.prisma.ztteam_pages.findFirst({
       where: {
@@ -2772,8 +2852,50 @@ export class ZTTeamFacebookService {
       }
     }
 
-    if (!updatedAvatar && !updatedCover) {
-      throw new BadRequestException('Không tìm thấy file ảnh đại diện hoặc ảnh bìa hợp lệ để tải lên Facebook. Vui lòng bấm Tạo Bộ Nhận Diện trước.');
+    const pageBio = data.bio || (page as any).branding_bio;
+    const pageDesc = data.description || (page as any).branding_description;
+
+    if (!updatedAvatar && !updatedCover && !pageBio && !pageDesc) {
+      throw new BadRequestException('Không tìm thấy file ảnh đại diện, ảnh bìa hoặc tiểu sử/mô tả hợp lệ để áp dụng lên Facebook.');
+    }
+
+    /** 2c. Gắn Mô tả & Tiểu sử (Bio/About) nếu có */
+    let updatedInfo = false;
+    if (pageBio || pageDesc) {
+      try {
+        this.logger.log(`Đang cập nhật Tiểu sử & Mô tả Facebook cho Page ${page.name}...`);
+        const updateParams: any = { access_token: page.page_token_encrypted };
+        if (pageBio) {
+          updateParams.about = pageBio.slice(0, 255);
+          updateParams.bio = pageBio.slice(0, 101);
+        }
+        if (pageDesc) updateParams.description = pageDesc;
+
+        await firstValueFrom(
+          this.httpService.post(
+            `https://graph.facebook.com/${this.API_VERSION}/${page.fb_page_id}`,
+            null,
+            { params: updateParams }
+          )
+        );
+        updatedInfo = true;
+      } catch (e1: any) {
+        try {
+          const fallbackParams: any = { access_token: page.page_token_encrypted };
+          if (pageBio) fallbackParams.about = pageBio.slice(0, 255);
+          if (pageDesc) fallbackParams.description = pageDesc;
+          await firstValueFrom(
+            this.httpService.post(
+              `https://graph.facebook.com/${this.API_VERSION}/${page.fb_page_id}`,
+              null,
+              { params: fallbackParams }
+            )
+          );
+          updatedInfo = true;
+        } catch (e2: any) {
+          this.logger.warn(`Không thể cập nhật mô tả Facebook cho ${page.name}: ${e2.response?.data?.error?.message || e2.message}`);
+        }
+      }
     }
 
     /** 3. Cập nhật URL Avatar & Cover mới trong cơ sở dữ liệu để Web Tool đồng bộ */
@@ -2790,6 +2912,12 @@ export class ZTTeamFacebookService {
         updateData.branding_cover_url = data.coverUrl;
       }
     }
+    if (pageBio) {
+      updateData.branding_bio = pageBio;
+    }
+    if (pageDesc) {
+      updateData.branding_description = pageDesc;
+    }
     if (Object.keys(updateData).length > 0) {
       await this.prisma.ztteam_pages.update({
         where: { id: page.id },
@@ -2797,9 +2925,15 @@ export class ZTTeamFacebookService {
       });
     }
 
+    const appliedItems = [
+      updatedAvatar ? 'Avatar' : null,
+      updatedCover ? 'Ảnh bìa' : null,
+      updatedInfo ? 'Tiểu sử & Mô tả' : null
+    ].filter(Boolean);
+
     return {
       success: true,
-      message: `Đã áp dụng thành công ${[updatedAvatar ? 'Avatar' : null, updatedCover ? 'Ảnh bìa' : null].filter(Boolean).join(' và ')} lên Fanpage "${page.name}"!`,
+      message: `Đã áp dụng thành công ${appliedItems.join(' và ')} lên Fanpage "${page.name}"!`,
       newAvatarUrl: `https://graph.facebook.com/${page.fb_page_id}/picture?type=large&_t=${Date.now()}`,
       newCoverUrl: data.coverUrl || null
     };
@@ -3244,6 +3378,809 @@ export class ZTTeamFacebookService {
       commentSuccess,
       captionSuccess,
       placement,
+    };
+  }
+
+  /**
+   * =========================================================================
+   * ZTTEAM BRANDING & FANPAGE DESCRIPTION MODULE (MUSE WORKER + BULK GENERATION)
+   * =========================================================================
+   */
+
+  /**
+   * Lấy danh sách Fanpage kèm trạng thái Branding (Avatar, Cover, Bio/Mô tả)
+   */
+  async ztteam_getBrandingPages(query: {
+    missingCover?: string;
+    missingAvatar?: string;
+    missingDescription?: string;
+    accountId?: string;
+    search?: string;
+  }) {
+    const pages = await this.prisma.ztteam_pages.findMany({
+      where: {
+        is_active: true,
+        ...(query.accountId ? { fb_account_id: query.accountId } : {}),
+      },
+      include: {
+        fb_account: {
+          select: { name: true, business_name: true }
+        },
+        sources: {
+          where: { is_active: true },
+          select: { target_site_id: true }
+        },
+        branding_jobs: {
+          where: { status: { in: ['PENDING', 'PROCESSING'] } },
+          select: { id: true, type: true, status: true, created_at: true }
+        }
+      },
+      orderBy: { name: 'asc' }
+    });
+
+    let mapped = pages.map(p => {
+      const hasAvatar = !!p.branding_avatar_url;
+      const hasCover = !!p.branding_cover_url || !!p.cover_url;
+      const hasDescription = !!(p as any).page_description || !!(p as any).page_bio;
+      return {
+        id: p.id,
+        fb_page_id: p.fb_page_id,
+        name: p.name,
+        avatar: p.branding_avatar_url || p.avatar,
+        cover_url: p.branding_cover_url || p.cover_url,
+        branding_avatar_url: p.branding_avatar_url,
+        branding_cover_url: p.branding_cover_url,
+        branding_avatar_status: (p as any).branding_avatar_status || 'NONE',
+        branding_cover_status: (p as any).branding_cover_status || 'NONE',
+        page_bio: (p as any).page_bio || null,
+        page_description: (p as any).page_description || null,
+        description_status: (p as any).description_status || 'NONE',
+        hasAvatar,
+        hasCover,
+        hasDescription,
+        pendingJobs: (p as any).branding_jobs || [],
+        accountName: p.fb_account?.name,
+        businessName: p.fb_account?.business_name,
+        category: p.category,
+        tags: p.tags,
+      };
+    });
+
+    if (query.missingCover === 'true') {
+      mapped = mapped.filter(p => !p.hasCover);
+    }
+    if (query.missingAvatar === 'true') {
+      mapped = mapped.filter(p => !p.hasAvatar);
+    }
+    if (query.missingDescription === 'true') {
+      mapped = mapped.filter(p => !p.hasDescription);
+    }
+    if (query.search && query.search.trim()) {
+      const q = query.search.toLowerCase().trim();
+      mapped = mapped.filter(p => p.name.toLowerCase().includes(q) || p.fb_page_id.includes(q));
+    }
+
+    return {
+      success: true,
+      total: mapped.length,
+      pages: mapped,
+    };
+  }
+
+  /**
+   * ZTTeam: Đưa hàng loạt Fanpage vào hàng đợi tạo Ảnh bìa & Avatar bằng Muse.ai
+   */
+  async ztteam_queueBrandingJobs(userId: string, body: {
+    scope?: 'bm' | 'selected' | 'all';
+    bmName?: string;
+    pageIds?: string[];
+    filterMode?: 'missing_only' | 'missing_cover' | 'missing_avatar' | 'all';
+    customAvatarPrompt?: string;
+    customCoverPrompt?: string;
+    theme?: string;
+    autoApplyFacebook?: boolean;
+    brandingType?: 'both' | 'avatar' | 'cover';
+    customBioTemplate?: string;
+    customDescTemplate?: string;
+    autoApplyBioDesc?: boolean;
+  }) {
+    const {
+      scope = 'bm',
+      bmName,
+      pageIds = [],
+      filterMode = 'missing_only',
+      customAvatarPrompt,
+      customCoverPrompt,
+      theme = 'story_narrative',
+      autoApplyFacebook = true,
+      brandingType = 'both',
+      customBioTemplate,
+      customDescTemplate,
+      autoApplyBioDesc = true,
+    } = body;
+
+    const user = await this.prisma.ztteam_users.findUnique({ where: { id: userId } });
+    const isAdmin = !user || user.role === 'ADMIN';
+
+    let whereClause: any = { is_active: true };
+    if (!isAdmin) {
+      whereClause.fb_account = { owner_user_id: userId };
+    }
+
+    if (scope === 'bm' && bmName) {
+      whereClause.fb_account = { ...(whereClause.fb_account || {}), business_name: bmName };
+    } else if (scope === 'selected' && pageIds.length > 0) {
+      whereClause.OR = [
+        { id: { in: pageIds } },
+        { fb_page_id: { in: pageIds } }
+      ];
+    }
+
+    const candidatePages = await this.prisma.ztteam_pages.findMany({
+      where: whereClause,
+      include: { fb_account: true, sources: true },
+      orderBy: { name: 'asc' }
+    });
+
+    const filteredPages = candidatePages.filter(p => {
+      if (scope === 'selected') return true;
+      const hasAvatar = !!(p as any).branding_avatar_url;
+      const hasCover = !!(p as any).branding_cover_url;
+      if (filterMode === 'missing_only') return !hasAvatar || !hasCover;
+      if (filterMode === 'missing_cover') return !hasCover;
+      if (filterMode === 'missing_avatar') return !hasAvatar;
+      return true;
+    });
+
+    if (filteredPages.length === 0) {
+      return {
+        success: false,
+        totalQueued: 0,
+        message: 'Không tìm thấy Fanpage nào thỏa mãn điều kiện lọc để đưa vào hàng đợi.'
+      };
+    }
+
+    const defaultAvatarPrompt = customAvatarPrompt?.trim() ||
+      `Create a 1:1 professional modern news broadcast channel avatar emblem for "{PAGE_NAME}". Sleek television news network logo badge, 3D glossy globe emblem with digital network rings, bold typography icon, elegant deep navy blue, vibrant red and silver accents, studio broadcast lighting, 8k resolution, ultra photorealistic.`;
+    
+    const defaultCoverPrompt = customCoverPrompt?.trim() ||
+      `Create a breathtaking 16:9 cinematic television broadcast news studio cover banner for "{PAGE_NAME}". Ultra modern newsroom anchor desk background, large digital world map screens, glowing news ticker displays, high-tech broadcasting control room aesthetics, dynamic volumetric studio lighting, photorealistic 8k masterpiece.`;
+
+    let queuedCount = 0;
+    for (const page of filteredPages) {
+      const pageAvatarPrompt = defaultAvatarPrompt
+        .replace(/\{PAGE_NAME\}/g, page.name)
+        .replace(/\{CATEGORY\}/g, page.category || 'News')
+        .replace(/\{THEME\}/g, theme);
+
+      const pageCoverPrompt = defaultCoverPrompt
+        .replace(/\{PAGE_NAME\}/g, page.name)
+        .replace(/\{CATEGORY\}/g, page.category || 'News')
+        .replace(/\{THEME\}/g, theme);
+
+      const defaultBioTemplate = customBioTemplate?.trim();
+      const defaultDescTemplate = customDescTemplate?.trim();
+
+      const pageBio = defaultBioTemplate
+        ? defaultBioTemplate
+            .replace(/\{PAGE_NAME\}/g, page.name)
+            .replace(/\{CATEGORY\}/g, page.category || 'News')
+            .replace(/\{THEME\}/g, theme)
+        : undefined;
+
+      const pageDesc = defaultDescTemplate
+        ? defaultDescTemplate
+            .replace(/\{PAGE_NAME\}/g, page.name)
+            .replace(/\{CATEGORY\}/g, page.category || 'News')
+            .replace(/\{THEME\}/g, theme)
+        : undefined;
+
+      await this.prisma.ztteam_pages.update({
+        where: { id: page.id },
+        data: {
+          branding_status: 'PENDING',
+          branding_type: brandingType,
+          branding_theme: theme,
+          branding_custom_avatar_prompt: pageAvatarPrompt,
+          branding_custom_cover_prompt: pageCoverPrompt,
+          ...(pageBio !== undefined ? { branding_bio: pageBio, branding_custom_bio_template: defaultBioTemplate } : {}),
+          ...(pageDesc !== undefined ? { branding_description: pageDesc, branding_custom_desc_template: defaultDescTemplate } : {}),
+          branding_auto_apply: autoApplyFacebook,
+          branding_error: null,
+          branding_updated_at: new Date(),
+        } as any
+      });
+      queuedCount++;
+    }
+
+    return {
+      success: true,
+      totalQueued: queuedCount,
+      message: `Đã đưa ${queuedCount} Fanpage vào hàng đợi tạo nhận diện Muse thành công!`,
+    };
+  }
+
+  /**
+   * ZTTeam: Muse Worker lấy job tạo Avatar & Ảnh bìa tiếp theo
+   * Tự động giải phóng job kẹt > 15 phút
+   */
+  async ztteam_getPendingBrandingJob() {
+    this.lastBrandingWorkerPingAt = new Date();
+    const fifteenMinutesAgo = new Date(Date.now() - 15 * 60 * 1000);
+    await this.prisma.ztteam_pages.updateMany({
+      where: {
+        branding_status: 'PROCESSING',
+        branding_updated_at: { lt: fifteenMinutesAgo }
+      } as any,
+      data: {
+        branding_status: 'PENDING',
+      } as any
+    });
+
+    const pendingJob = await this.prisma.$transaction(async (tx) => {
+      const rows = await tx.$queryRawUnsafe<Array<{ id: string }>>(`
+        SELECT zp.id
+        FROM ztteam_pages zp
+        WHERE zp.is_active = true
+          AND zp.branding_status = 'PENDING'
+        ORDER BY zp.branding_updated_at ASC NULLS FIRST
+        FOR UPDATE SKIP LOCKED
+        LIMIT 1
+      `);
+
+      if (!rows || rows.length === 0) return null;
+      const chosenId = rows[0].id;
+
+      await tx.ztteam_pages.update({
+        where: { id: chosenId },
+        data: {
+          branding_status: 'PROCESSING',
+          branding_updated_at: new Date(),
+        } as any
+      });
+
+      return await tx.ztteam_pages.findUnique({
+        where: { id: chosenId },
+        include: { fb_account: true, sources: true }
+      });
+    });
+
+    if (!pendingJob) {
+      return { success: false, message: 'Không có job nhận diện nào đang chờ' };
+    }
+
+    const type = (pendingJob as any).branding_type || 'both';
+    const needsAvatar = type === 'both' || type === 'avatar';
+    const needsCover = type === 'both' || type === 'cover';
+
+    return {
+      success: true,
+      job: {
+        id: pendingJob.id,
+        pageId: pendingJob.id,
+        fbPageId: pendingJob.fb_page_id,
+        pageFbId: pendingJob.fb_page_id,
+        name: pendingJob.name,
+        pageName: pendingJob.name,
+        category: pendingJob.category,
+        businessName: pendingJob.fb_account?.business_name,
+        theme: (pendingJob as any).branding_theme || 'story_narrative',
+        type,
+        needsAvatar,
+        needsCover,
+        avatarPrompt: (pendingJob as any).branding_custom_avatar_prompt,
+        coverPrompt: (pendingJob as any).branding_custom_cover_prompt,
+        autoApply: (pendingJob as any).branding_auto_apply ?? true,
+        autoApplyFacebook: (pendingJob as any).branding_auto_apply ?? true,
+      }
+    };
+  }
+
+  /**
+   * ZTTeam: Muse Worker upload file Avatar / Cover kết quả lên hệ thống
+   */
+  async ztteam_attachBrandingResult(pageId: string, data: {
+    avatarFile?: any;
+    coverFile?: any;
+    avatarUrl?: string;
+    coverUrl?: string;
+    error?: string;
+    partial?: boolean | string;
+    stage?: 'avatar' | 'cover' | 'both';
+  }) {
+    this.lastBrandingWorkerPingAt = new Date();
+    const page = await this.prisma.ztteam_pages.findFirst({
+      where: {
+        OR: [{ id: pageId }, { fb_page_id: pageId }]
+      }
+    });
+
+    if (!page) {
+      throw new BadRequestException('Fanpage không tồn tại');
+    }
+
+    if (data.error) {
+      await this.prisma.ztteam_pages.update({
+        where: { id: page.id },
+        data: {
+          branding_status: 'FAILED',
+          branding_error: data.error,
+          branding_updated_at: new Date(),
+        } as any
+      });
+      return { success: false, message: `Ghi nhận lỗi từ Muse Worker: ${data.error}` };
+    }
+
+    const isPartial = data.partial === true || data.partial === 'true';
+    const updateData: any = {
+      branding_status: isPartial ? 'PROCESSING' : 'COMPLETED',
+      branding_error: null,
+      branding_updated_at: new Date(),
+    };
+
+    let avatarLocalPath: string | undefined;
+    let coverLocalPath: string | undefined;
+
+    if (data.avatarFile) {
+      updateData.branding_avatar_url = `/storage/branding/${data.avatarFile.filename}`;
+      avatarLocalPath = data.avatarFile.path;
+    } else if (data.avatarUrl) {
+      updateData.branding_avatar_url = data.avatarUrl;
+    }
+
+    if (data.coverFile) {
+      updateData.branding_cover_url = `/storage/branding/${data.coverFile.filename}`;
+      coverLocalPath = data.coverFile.path;
+    } else if (data.coverUrl) {
+      updateData.branding_cover_url = data.coverUrl;
+    }
+
+    await this.prisma.ztteam_pages.update({
+      where: { id: page.id },
+      data: updateData
+    });
+
+    let appliedFacebook = false;
+    let applyMessage = '';
+    const shouldAutoApply = (page as any).branding_auto_apply ?? true;
+
+    if (shouldAutoApply && !isPartial) {
+      try {
+        const applyRes = await this.ztteam_applyPageBranding(page.id, {
+          avatarUrl: updateData.branding_avatar_url,
+          avatarLocalPath,
+          coverUrl: updateData.branding_cover_url,
+          coverLocalPath,
+          bio: (page as any).branding_bio,
+          description: (page as any).branding_description,
+        });
+        appliedFacebook = true;
+        applyMessage = applyRes?.message || 'Đã áp dụng thành công lên Facebook!';
+      } catch (applyErr: any) {
+        applyMessage = `Lỗi áp dụng lên Facebook: ${applyErr.message}`;
+        this.logger.warn(`[Branding Auto-Apply] ${applyMessage}`);
+        await this.prisma.ztteam_pages.update({
+          where: { id: page.id },
+          data: { branding_error: applyMessage } as any
+        });
+      }
+    }
+
+    return {
+      success: true,
+      pageId: page.id,
+      name: page.name,
+      avatarUrl: updateData.branding_avatar_url,
+      coverUrl: updateData.branding_cover_url,
+      appliedFacebook,
+      applyMessage,
+    };
+  }
+
+  /**
+   * ZTTeam: Thống kê trạng thái hàng đợi Branding
+   */
+  async ztteam_getBrandingQueueStatus() {
+    const counts = await this.prisma.ztteam_pages.groupBy({
+      by: ['branding_status'],
+      where: { is_active: true },
+      _count: true,
+    });
+
+    let pending = 0;
+    let processing = 0;
+    let completed = 0;
+    let failed = 0;
+
+    for (const c of counts) {
+      const status = (c as any).branding_status || 'NONE';
+      if (status === 'PENDING') pending = c._count;
+      else if (status === 'PROCESSING') processing = c._count;
+      else if (status === 'COMPLETED') completed = c._count;
+      else if (status === 'FAILED') failed = c._count;
+    }
+
+    const totalPages = await this.prisma.ztteam_pages.count({ where: { is_active: true } });
+    const hasAvatarCount = await this.prisma.ztteam_pages.count({
+      where: { is_active: true, branding_avatar_url: { not: null } }
+    });
+    const hasCoverCount = await this.prisma.ztteam_pages.count({
+      where: { is_active: true, branding_cover_url: { not: null } }
+    });
+    const missingBothCount = await this.prisma.ztteam_pages.count({
+      where: {
+        is_active: true,
+        branding_avatar_url: null,
+        branding_cover_url: null,
+      }
+    });
+
+    const isWorkerOnline = !!this.lastBrandingWorkerPingAt && (Date.now() - this.lastBrandingWorkerPingAt.getTime()) < 35000;
+
+    return {
+      success: true,
+      worker: {
+        online: isWorkerOnline,
+        lastPingAt: this.lastBrandingWorkerPingAt,
+        workerName: this.lastBrandingWorkerName || 'Branding-9245',
+      },
+      queue: {
+        pending,
+        processing,
+        completed,
+        failed,
+        totalActiveJobs: pending + processing,
+      },
+      stats: {
+        totalPages,
+        hasAvatarCount,
+        hasCoverCount,
+        missingBothCount,
+      }
+    };
+  }
+
+  /**
+   * ZTTeam: Đặt lại toàn bộ hàng đợi hoặc giải phóng các job bị kẹt
+   */
+  async ztteam_resetAllPendingAndProcessingBrandingJobs(options?: { resetAll?: boolean }) {
+    if (options?.resetAll) {
+      const res = await this.prisma.ztteam_pages.updateMany({
+        where: {
+          is_active: true,
+          branding_status: { in: ['PENDING', 'PROCESSING', 'FAILED'] }
+        } as any,
+        data: {
+          branding_status: 'NONE',
+          branding_error: null,
+          branding_updated_at: new Date()
+        } as any
+      });
+      return { success: true, count: res.count, message: `Đã hủy và làm sạch ${res.count} Fanpage khỏi hàng đợi` };
+    } else {
+      const res = await this.prisma.ztteam_pages.updateMany({
+        where: {
+          is_active: true,
+          branding_status: { in: ['PROCESSING', 'FAILED'] }
+        } as any,
+        data: {
+          branding_status: 'PENDING',
+          branding_updated_at: new Date()
+        } as any
+      });
+      return { success: true, count: res.count, message: `Đã giải phóng ${res.count} Fanpage bị kẹt quay lại hàng đợi chờ vẽ` };
+    }
+  }
+
+  /**
+   * ZTTeam: Hủy bỏ hoặc Reset trạng thái hàng đợi Branding cho Page
+   */
+  async ztteam_resetBrandingJob(pageId: string) {
+    await this.prisma.ztteam_pages.updateMany({
+      where: {
+        OR: [{ id: pageId }, { fb_page_id: pageId }]
+      },
+      data: {
+        branding_status: 'NONE',
+        branding_error: null,
+        branding_updated_at: new Date(),
+      } as any
+    });
+    return { success: true, message: 'Đã hủy/reset trạng thái job nhận diện cho Fanpage' };
+  }
+
+  /**
+   * ZTTeam: Cập nhật đồng loạt Mô tả & Tiểu sử (Bio/About) lên Fanpage qua Meta Graph API
+   */
+  async ztteam_bulkApplyDescriptions(userId: string, body: {
+    pageIds: string[];
+    bioTemplate?: string;
+    descTemplate?: string;
+    theme?: string;
+  }) {
+    const { pageIds, bioTemplate, descTemplate, theme = 'story_narrative' } = body;
+    if (!pageIds || pageIds.length === 0) {
+      throw new BadRequestException('Vui lòng chọn ít nhất 1 Fanpage để cập nhật mô tả');
+    }
+
+    const pages = await this.prisma.ztteam_pages.findMany({
+      where: {
+        OR: [
+          { id: { in: pageIds } },
+          { fb_page_id: { in: pageIds } }
+        ],
+        is_active: true
+      }
+    });
+
+    this.logger.log(`[bulkApplyDescriptions] Bắt đầu cập nhật Bio & Mô tả cho ${pageIds.length} Page ID (khớp ${pages.length} Page trong DB). Theme: ${theme}`);
+
+    if (pages.length === 0) {
+      return {
+        success: false,
+        total: 0,
+        successCount: 0,
+        failCount: 0,
+        message: 'Không tìm thấy Fanpage nào phù hợp trong hệ thống để cập nhật.'
+      };
+    }
+
+    let successCount = 0;
+    let failCount = 0;
+    const errors: string[] = [];
+
+    for (const page of pages) {
+      const pageBio = (bioTemplate || (page as any).branding_bio || '')
+        .replace(/\{PAGE_NAME\}/g, page.name)
+        .replace(/\{CATEGORY\}/g, page.category || 'Story')
+        .replace(/\{THEME\}/g, theme);
+
+      const pageDesc = (descTemplate || (page as any).branding_description || '')
+        .replace(/\{PAGE_NAME\}/g, page.name)
+        .replace(/\{CATEGORY\}/g, page.category || 'Story')
+        .replace(/\{THEME\}/g, theme);
+
+      // Lưu cơ sở dữ liệu
+      await this.prisma.ztteam_pages.update({
+        where: { id: page.id },
+        data: {
+          branding_bio: pageBio || null,
+          branding_description: pageDesc || null,
+          branding_custom_bio_template: bioTemplate || null,
+          branding_custom_desc_template: descTemplate || null,
+        } as any
+      });
+
+      // Đẩy lên Meta Graph API
+      if (page.page_token_encrypted && (pageBio || pageDesc)) {
+        try {
+          const updateParams: any = { access_token: page.page_token_encrypted };
+          if (pageBio) {
+            updateParams.about = pageBio.slice(0, 255);
+            updateParams.bio = pageBio.slice(0, 101);
+          }
+          if (pageDesc) updateParams.description = pageDesc;
+
+          await firstValueFrom(
+            this.httpService.post(
+              `https://graph.facebook.com/${this.API_VERSION}/${page.fb_page_id}`,
+              null,
+              { params: updateParams }
+            )
+          );
+          successCount++;
+        } catch (err: any) {
+          // Thử lại nếu trang cổ điển không hỗ trợ tham số bio
+          try {
+            const fallbackParams: any = { access_token: page.page_token_encrypted };
+            if (pageBio) fallbackParams.about = pageBio.slice(0, 255);
+            if (pageDesc) fallbackParams.description = pageDesc;
+            await firstValueFrom(
+              this.httpService.post(
+                `https://graph.facebook.com/${this.API_VERSION}/${page.fb_page_id}`,
+                null,
+                { params: fallbackParams }
+              )
+            );
+            successCount++;
+          } catch (retryErr: any) {
+            failCount++;
+            errors.push(`${page.name}: ${retryErr.response?.data?.error?.message || retryErr.message}`);
+          }
+        }
+      } else {
+        successCount++;
+      }
+    }
+
+    return {
+      success: true,
+      total: pages.length,
+      successCount,
+      failCount,
+      errors: errors.slice(0, 5),
+      message: `Đã cập nhật Mô tả & Tiểu sử cho ${successCount}/${pages.length} Fanpage thành công!`
+    };
+  }
+
+  /**
+   * Sinh mô tả Fanpage 100% tiếng Anh cho 1 trang duy nhất
+   */
+  async ztteam_generateSinglePageDescription(pageId: string) {
+    const page = await this.prisma.ztteam_pages.findUnique({
+      where: { id: pageId },
+      include: { sources: { where: { is_active: true } } }
+    });
+    if (!page) throw new BadRequestException('Không tìm thấy Fanpage');
+
+    let connectedSite: string | null = null;
+    if (page.sources && page.sources.length > 0 && page.sources[0].target_site_id) {
+      const site = await this.prisma.ztteam_target_sites.findUnique({
+        where: { id: page.sources[0].target_site_id },
+        select: { wp_url: true }
+      });
+      connectedSite = site?.wp_url || null;
+    }
+
+    const recentImages = await this.prisma.ztteam_images.findMany({
+      where: { page_id: page.id },
+      orderBy: { created_at: 'desc' },
+      take: 5,
+      select: { wp_post_title: true }
+    });
+    const recentTitles = recentImages.map(i => i.wp_post_title).filter(Boolean);
+
+    const descRes = await this.aiService.ztteam_generatePageDescription({
+      pageName: page.name,
+      category: page.category,
+      siteUrl: connectedSite,
+      tags: page.tags,
+      recentTitles,
+    });
+
+    await this.prisma.ztteam_pages.update({
+      where: { id: page.id },
+      data: {
+        page_bio: descRes.bio,
+        page_description: descRes.description,
+        description_status: 'GENERATED',
+      } as any
+    });
+
+    return {
+      success: true,
+      pageId: page.id,
+      pageName: page.name,
+      bio: descRes.bio,
+      description: descRes.description,
+      topic: descRes.topic,
+    };
+  }
+
+  /**
+   * Sinh mô tả Fanpage 100% tiếng Anh hàng loạt
+   */
+  async ztteam_bulkGeneratePageDescriptions(pageIds: string[]) {
+    if (!pageIds || pageIds.length === 0) {
+      throw new BadRequestException('Vui lòng chọn ít nhất 1 Fanpage');
+    }
+
+    this.logger.log(`[Bio/Description] Bắt đầu sinh mô tả hàng loạt cho ${pageIds.length} Fanpage...`);
+    const results: any[] = [];
+
+    for (const pageId of pageIds) {
+      try {
+        const res = await this.ztteam_generateSinglePageDescription(pageId);
+        results.push(res);
+        await new Promise(r => setTimeout(r, 1200));
+      } catch (err: any) {
+        results.push({
+          success: false,
+          pageId,
+          error: err.message
+        });
+      }
+    }
+
+    return {
+      success: true,
+      totalRequested: pageIds.length,
+      successful: results.filter(r => r.success).length,
+      results,
+    };
+  }
+
+  /**
+   * Đồng bộ mô tả (bio, about) lên Fanpage Facebook qua Meta Graph API
+   */
+  async ztteam_syncPageDescriptionToFacebook(pageId: string, customData?: { bio?: string; description?: string }) {
+    const page = await this.prisma.ztteam_pages.findUnique({
+      where: { id: pageId }
+    });
+    if (!page) throw new BadRequestException('Không tìm thấy Fanpage');
+
+    const bio = customData?.bio || (page as any).page_bio;
+    const description = customData?.description || (page as any).page_description;
+
+    if (!bio && !description) {
+      throw new BadRequestException('Chưa có nội dung mô tả hoặc bio để cập nhật');
+    }
+
+    const payloadParams: any = {
+      access_token: page.page_token_encrypted,
+    };
+    if (description) payloadParams.about = description;
+    if (bio) payloadParams.bio = bio;
+
+    let fbSuccess = false;
+    let fbMessage = '';
+
+    try {
+      this.logger.log(`[FB Sync] Đang cập nhật bio/about lên Fanpage "${page.name}" (${page.fb_page_id})...`);
+      const res = await firstValueFrom(
+        this.httpService.post(
+          `https://graph.facebook.com/${this.API_VERSION}/${page.fb_page_id}`,
+          null,
+          { params: payloadParams }
+        )
+      );
+      if (res.data?.success || res.status === 200) {
+        fbSuccess = true;
+        fbMessage = 'Đã cập nhật mô tả thành công lên Fanpage Facebook!';
+      }
+    } catch (err: any) {
+      const errMsg = err.response?.data?.error?.message || err.message;
+      this.logger.warn(`[FB Sync] Không thể cập nhật trực tiếp lên Meta (${errMsg}). Đã lưu cục bộ.`);
+      fbMessage = `Lỗi Facebook Graph API: ${errMsg}`;
+    }
+
+    await this.prisma.ztteam_pages.update({
+      where: { id: page.id },
+      data: {
+        ...(bio ? { page_bio: bio } : {}),
+        ...(description ? { page_description: description } : {}),
+        description_status: fbSuccess ? 'SYNCED_FB' : 'GENERATED',
+      } as any
+    });
+
+    return {
+      success: true,
+      fbSynced: fbSuccess,
+      message: fbSuccess ? 'Cập nhật thành công lên Facebook!' : fbMessage,
+      pageId: page.id,
+      bio,
+      description,
+    };
+  }
+
+  /**
+   * Đồng bộ hàng loạt mô tả lên Facebook
+   */
+  async ztteam_bulkSyncDescriptionsToFacebook(pageIds: string[]) {
+    if (!pageIds || pageIds.length === 0) {
+      throw new BadRequestException('Vui lòng chọn ít nhất 1 Fanpage');
+    }
+
+    const results: any[] = [];
+    for (const pageId of pageIds) {
+      try {
+        const res = await this.ztteam_syncPageDescriptionToFacebook(pageId);
+        results.push(res);
+        await new Promise(r => setTimeout(r, 1000));
+      } catch (err: any) {
+        results.push({
+          success: false,
+          pageId,
+          error: err.message
+        });
+      }
+    }
+
+    return {
+      success: true,
+      totalRequested: pageIds.length,
+      syncedCount: results.filter(r => r.fbSynced).length,
+      results,
     };
   }
 }

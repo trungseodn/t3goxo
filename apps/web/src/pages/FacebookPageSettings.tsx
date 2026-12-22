@@ -114,6 +114,12 @@ export default function FacebookPageSettings() {
   const coverFileInputRef = useRef<HTMLInputElement>(null);
   const avatarFileInputRef = useRef<HTMLInputElement>(null);
 
+  /** State Mô Tả Fanpage (Bio & About) */
+  const [pageBio, setPageBio] = useState('');
+  const [pageDescription, setPageDescription] = useState('');
+  const [isGeneratingDesc, setIsGeneratingDesc] = useState(false);
+  const [isSyncingDesc, setIsSyncingDesc] = useState(false);
+
   /** Filter items for Queue and History tabs */
   const queueItems = useMemo(() => {
     return imagesQueue.filter(item => !item.is_posted && item.status !== 'POSTED');
@@ -336,6 +342,9 @@ export default function FacebookPageSettings() {
           coverPrompt: null,
         });
       }
+
+      setPageBio(data.page_bio || '');
+      setPageDescription(data.page_description || '');
 
       if (data.sources) {
         data.sources.forEach((s: any) => {
@@ -686,6 +695,44 @@ export default function FacebookPageSettings() {
       ztteam_showToast(err.response?.data?.message || err.message || 'Lỗi khi gắn lên Facebook', 'error');
     } finally {
       setIsApplyingBranding(false);
+    }
+  };
+
+  /** Sinh mô tả tiếng Anh 100% bằng AI cho Page này */
+  const ztteam_handleGenerateDescription = async () => {
+    if (!id) return;
+    try {
+      setIsGeneratingDesc(true);
+      const res = await api.post('/facebook/branding/descriptions/generate-single', { pageId: id });
+      if (res.data?.success) {
+        setPageBio(res.data.bio || '');
+        setPageDescription(res.data.description || '');
+        ztteam_showToast('Đã sinh Bio và Mô Tả Fanpage chuẩn US bằng AI thành công!', 'success');
+      }
+    } catch (err: any) {
+      ztteam_showToast(err.response?.data?.message || err.message || 'Lỗi khi sinh mô tả', 'error');
+    } finally {
+      setIsGeneratingDesc(false);
+    }
+  };
+
+  /** Đồng bộ mô tả lên Facebook */
+  const ztteam_handleSyncDescription = async () => {
+    if (!id) return;
+    try {
+      setIsSyncingDesc(true);
+      const res = await api.post('/facebook/branding/descriptions/sync-single', {
+        pageId: id,
+        bio: pageBio,
+        description: pageDescription,
+      });
+      if (res.data?.success) {
+        ztteam_showToast('Đã đồng bộ Mô Tả & Bio lên Facebook thành công!', 'success');
+      }
+    } catch (err: any) {
+      ztteam_showToast(err.response?.data?.message || err.message || 'Lỗi khi đồng bộ lên Facebook', 'error');
+    } finally {
+      setIsSyncingDesc(false);
     }
   };
 
@@ -2049,6 +2096,94 @@ export default function FacebookPageSettings() {
                 </div>
               </div>
 
+            </div>
+          </div>
+
+          {/** Khối Quản Lý & Tự Động Tạo Mô Tả Fanpage (100% US English) */}
+          <div className="bg-fb-surface rounded-2xl shadow-xl border border-fb-surface-hover/50 p-6 space-y-5">
+            <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between pb-3 border-b border-fb-surface-hover/50 gap-3">
+              <div className="flex items-center gap-2">
+                <span className="material-symbols-outlined text-emerald-400 text-xl">edit_note</span>
+                <div>
+                  <h4 className="text-base font-black text-fb-text">Tiểu Sử & Mô Tả Fanpage Chuẩn Mỹ (100% US English)</h4>
+                  <p className="text-[11px] text-fb-text-muted mt-0.5">Sinh Bio ngắn gọn và Giới thiệu trang tự nhiên theo chủ đề Fanpage</p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={ztteam_handleGenerateDescription}
+                disabled={isGeneratingDesc}
+                className="px-4 py-2 bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-xs rounded-xl flex items-center gap-1.5 shadow-md transition-all disabled:opacity-50 shrink-0 cursor-pointer"
+              >
+                {isGeneratingDesc ? (
+                  <>
+                    <span className="material-symbols-outlined animate-spin text-sm">sync</span>
+                    <span>Đang Sinh Bằng AI...</span>
+                  </>
+                ) : (
+                  <>
+                    <span className="material-symbols-outlined text-sm">auto_awesome</span>
+                    <span>Sinh Mô Tả Bằng AI</span>
+                  </>
+                )}
+              </button>
+            </div>
+
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
+              <div className="space-y-1.5">
+                <div className="flex items-center justify-between text-xs">
+                  <span className="font-bold text-fb-text">Tiểu sử ngắn (Bio - Tối đa 101 ký tự):</span>
+                  <span className="font-mono text-[11px] text-cyan-400">{(pageBio || '').length}/100</span>
+                </div>
+                <input
+                  type="text"
+                  value={pageBio}
+                  onChange={(e) => setPageBio(e.target.value)}
+                  placeholder="Ví dụ: Daily breaking coverage & heartfelt community stories 24/7."
+                  className="w-full bg-slate-900 border border-slate-700/80 rounded-xl px-3.5 py-2.5 text-xs text-white placeholder-slate-500 focus:outline-none focus:border-cyan-500"
+                />
+                <p className="text-[10px] text-fb-text-muted">Xuất hiện ngay dưới tên Fanpage trên ứng dụng di động Facebook.</p>
+              </div>
+
+              <div className="space-y-1.5">
+                <div className="flex items-center justify-between text-xs">
+                  <span className="font-bold text-fb-text">Giới thiệu chi tiết (About - 150 đến 250 ký tự):</span>
+                  <span className="font-mono text-[11px] text-cyan-400">{(pageDescription || '').length} ký tự</span>
+                </div>
+                <textarea
+                  rows={3}
+                  value={pageDescription}
+                  onChange={(e) => setPageDescription(e.target.value)}
+                  placeholder="Ví dụ: Welcome to our official page! We bring you real-time updates, local perspectives, and captivating human-interest stories from coast to coast."
+                  className="w-full bg-slate-900 border border-slate-700/80 rounded-xl px-3.5 py-2.5 text-xs text-white placeholder-slate-500 focus:outline-none focus:border-cyan-500 resize-none"
+                />
+                <p className="text-[10px] text-fb-text-muted">Mô tả hiển thị trong tab 'Giới thiệu' của Trang giúp tăng độ uy tín với thuật toán Facebook.</p>
+              </div>
+            </div>
+
+            <div className="flex flex-col sm:flex-row items-center justify-between pt-3 border-t border-fb-surface-hover/50 gap-3">
+              <div className="text-[11px] text-slate-400 flex items-center gap-1.5">
+                <span className="material-symbols-outlined text-sm text-cyan-400">info</span>
+                <span>An toàn 100%: Chỉ ghi đè Bio & About, không đụng chạm đến nguồn hay lịch xuất bản.</span>
+              </div>
+              <button
+                type="button"
+                onClick={ztteam_handleSyncDescription}
+                disabled={isSyncingDesc || (!pageBio && !pageDescription)}
+                className="w-full sm:w-auto px-6 py-2.5 bg-blue-600 hover:bg-blue-500 text-white font-bold text-xs rounded-xl shadow-md transition-all flex items-center justify-center gap-1.5 disabled:opacity-50 cursor-pointer"
+              >
+                {isSyncingDesc ? (
+                  <>
+                    <span className="material-symbols-outlined animate-spin text-sm">sync</span>
+                    <span>Đang Đồng Bộ Lên Facebook...</span>
+                  </>
+                ) : (
+                  <>
+                    <span className="material-symbols-outlined text-sm">cloud_upload</span>
+                    <span>Đồng Bộ Mô Tả Lên Facebook</span>
+                  </>
+                )}
+              </button>
             </div>
           </div>
         </div>

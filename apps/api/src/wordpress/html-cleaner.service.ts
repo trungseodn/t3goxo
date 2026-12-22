@@ -4,6 +4,9 @@ import * as cheerio from 'cheerio';
 import { firstValueFrom } from 'rxjs';
 import { extname } from 'path';
 
+/** Ảnh nhúng base64 nhỏ hơn mức này là placeholder/icon (ảnh đen của NYPost ~2KB) */
+const ZTTEAM_MIN_INLINE_IMAGE_BYTES = 8 * 1024;
+
 @Injectable()
 export class ZTTeamHtmlCleanerService {
   private readonly logger = new Logger(ZTTeamHtmlCleanerService.name);
@@ -81,6 +84,13 @@ export class ZTTeamHtmlCleanerService {
         continue;
       }
 
+      /** Bỏ ảnh phủ lên trình phát video (VD: NYPost #nyp-player-lcp-overlay) — ảnh đen trắng giả, không phải ảnh bài */
+      const imgMarker = `${$(img).attr('id') || ''} ${$(img).attr('class') || ''}`;
+      if (/overlay|placeholder|lcp|video-poster|player/i.test(imgMarker)) {
+        $(img).remove();
+        continue;
+      }
+
       try {
         let buffer: Buffer;
         let mimeType = 'image/jpeg';
@@ -95,6 +105,11 @@ export class ZTTeamHtmlCleanerService {
             else if (mimeType.includes('webp')) ext = '.webp';
             else if (mimeType.includes('gif')) ext = '.gif';
           } else {
+            $(img).remove();
+            continue;
+          }
+          /** Ảnh base64 nhỏ (< 8KB) là placeholder/icon, ảnh tin tức thật không bao giờ nhỏ vậy */
+          if (buffer.length < ZTTEAM_MIN_INLINE_IMAGE_BYTES) {
             $(img).remove();
             continue;
           }
@@ -144,6 +159,13 @@ export class ZTTeamHtmlCleanerService {
         }
       }
     }
+
+    /** Dọn các đoạn rỗng còn lại sau khi bỏ ảnh placeholder */
+    $('p, figure').each((_, el) => {
+      if (!$(el).text().trim() && $(el).find('img, video, picture, svg').length === 0) {
+        $(el).remove();
+      }
+    });
 
     return $.html();
   }

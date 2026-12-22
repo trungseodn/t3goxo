@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useState, useMemo } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useZTTeamFacebookStore } from '../stores/facebookStore';
 import { useUIStore } from '../stores/uiStore';
@@ -28,7 +28,7 @@ const FB_POPULAR_CATEGORIES = [
 ];
 
 /** Component FanpageCard chuẩn Grid Card tích hợp 3 biểu đồ xu hướng sparkline mini */
-function FanpageCard({ page, isExpired, testingPageId, handleTestPost, handleToggleActive, isSelected, onToggleSelect }: any) {
+function FanpageCard({ page, isExpired, testingPageId, handleTestPost, handleToggleActive, isSelected, onToggleSelect, onFilterByApp }: any) {
   const navigate = useNavigate();
   const { ztteam_getPageReport, ztteam_deletePage } = useZTTeamFacebookStore();
   const { ztteam_showToast, ztteam_showConfirm } = useUIStore();
@@ -282,7 +282,16 @@ function FanpageCard({ page, isExpired, testingPageId, handleTestPost, handleTog
               </span>
 
               {page.appName && (
-                <span className="px-2 py-0.5 rounded-md text-[10px] font-bold bg-emerald-500/10 text-emerald-400 border border-emerald-500/20 flex items-center gap-1">
+                <span
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    if (onFilterByApp) {
+                      onFilterByApp(page.appId || page.appName);
+                    }
+                  }}
+                  className="cursor-pointer px-2 py-0.5 rounded-md text-[10px] font-bold bg-emerald-500/10 hover:bg-emerald-500/20 text-emerald-400 border border-emerald-500/20 flex items-center gap-1 transition-colors"
+                  title="Bấm để lọc tất cả Fanpage thuộc Meta App này"
+                >
                   <span className="material-symbols-outlined text-[12px]">apps</span>
                   <span className="truncate max-w-[100px]">{page.appName}</span>
                 </span>
@@ -302,6 +311,50 @@ function FanpageCard({ page, isExpired, testingPageId, handleTestPost, handleTog
                   {(page.tokenExpiry === 'NEVER' || page.accountType === 'SYSTEM_USER') && page.businessId ? 'Vĩnh Viễn' : 'Token User'}
                 </span>
               </span>
+            </div>
+
+            {/** Badges Trạng thái Nhận Diện (Muse Avatar, Cover, Bio US) */}
+            <div className="flex flex-wrap items-center gap-1.5 mt-2">
+              {page.branding_avatar_status === 'PENDING' ? (
+                <span className="px-2 py-0.5 rounded-md text-[10px] font-bold bg-amber-500/10 text-amber-400 border border-amber-500/20 flex items-center gap-1">
+                  <span className="material-symbols-outlined animate-spin text-[12px]">sync</span>
+                  <span>Avatar (Muse)</span>
+                </span>
+              ) : (page.branding_avatar_url || page.branding_avatar_status === 'COMPLETED') ? (
+                <span className="px-2 py-0.5 rounded-md text-[10px] font-bold bg-cyan-500/10 text-cyan-400 border border-cyan-500/20 flex items-center gap-1" title="Đã có Avatar AI theo chủ đề">
+                  <span className="material-symbols-outlined text-[12px]">account_box</span>
+                  <span>AI Avatar</span>
+                </span>
+              ) : null}
+
+              {page.branding_cover_status === 'PENDING' ? (
+                <span className="px-2 py-0.5 rounded-md text-[10px] font-bold bg-amber-500/10 text-amber-400 border border-amber-500/20 flex items-center gap-1">
+                  <span className="material-symbols-outlined animate-spin text-[12px]">sync</span>
+                  <span>Cover (Muse)</span>
+                </span>
+              ) : (page.branding_cover_url || page.branding_cover_status === 'COMPLETED' || page.cover_url) ? (
+                <span className="px-2 py-0.5 rounded-md text-[10px] font-bold bg-blue-500/10 text-blue-400 border border-blue-500/20 flex items-center gap-1" title="Đã có Ảnh Bìa">
+                  <span className="material-symbols-outlined text-[12px]">panorama</span>
+                  <span>AI Cover</span>
+                </span>
+              ) : (
+                <span className="px-2 py-0.5 rounded-md text-[10px] font-bold bg-slate-800/60 text-slate-400 border border-slate-700/50 flex items-center gap-1" title="Chưa có ảnh bìa">
+                  <span className="material-symbols-outlined text-[12px]">no_photography</span>
+                  <span>Chưa bìa</span>
+                </span>
+              )}
+
+              {(page.page_bio || page.page_description) ? (
+                <span className="px-2 py-0.5 rounded-md text-[10px] font-bold bg-emerald-500/10 text-emerald-400 border border-emerald-500/20 flex items-center gap-1" title={page.page_bio ? `Bio: ${page.page_bio}` : 'Đã có mô tả chuẩn US'}>
+                  <span className="material-symbols-outlined text-[12px]">description</span>
+                  <span>Bio US</span>
+                </span>
+              ) : (
+                <span className="px-2 py-0.5 rounded-md text-[10px] font-bold bg-slate-800/60 text-slate-400 border border-slate-700/50 flex items-center gap-1" title="Chưa có mô tả tiếng Anh">
+                  <span className="material-symbols-outlined text-[12px]">edit_note</span>
+                  <span>Chưa mô tả</span>
+                </span>
+              )}
             </div>
           </div>
         </div>
@@ -592,6 +645,14 @@ function FanpageCard({ page, isExpired, testingPageId, handleTestPost, handleTog
             <span className="material-symbols-outlined text-base sm:text-sm">settings</span>
             <span className="hidden sm:inline">Cài đặt</span>
           </button>
+          <button
+            onClick={() => navigate(`/facebook/pages/${page.id}/settings#tab=4`)}
+            className="w-8 h-8 sm:w-auto sm:h-9 px-0 sm:px-3 bg-emerald-500/15 text-emerald-400 hover:bg-emerald-500 hover:text-white rounded-full font-bold text-xs flex items-center justify-center gap-0 sm:gap-1.5 transition-all shadow-sm shrink-0 aspect-square sm:aspect-auto"
+            title="Giao diện Fanpage: Ảnh Bìa, Avatar, Mô tả"
+          >
+            <span className="material-symbols-outlined text-base sm:text-sm">palette</span>
+            <span className="hidden sm:inline">Giao diện</span>
+          </button>
         </div>
 
         <div className="flex items-center gap-1.5">
@@ -656,6 +717,7 @@ export default function FacebookPages() {
   /** Lọc dữ liệu */
   const [filterOwner, setFilterOwner] = useState('');
   const [filterBusiness, setFilterBusiness] = useState('');
+  const [filterApp, setFilterApp] = useState('');
   const [filterTag, setFilterTag] = useState('');
   const [filterSearch, setFilterSearch] = useState('');
   const [filterStatus, setFilterStatus] = useState('');
@@ -696,14 +758,96 @@ export default function FacebookPages() {
   const [bulkCategoryScope, setBulkCategoryScope] = useState<'selected' | 'bm'>('selected');
   const [bulkCategoryBm, setBulkCategoryBm] = useState<string>('');
 
+  /** ZTTeam: Modal chọn engine tạo video (Muse / Hook) theo BM hoặc Page đã chọn */
+  const [isMuseEngineModalOpen, setIsMuseEngineModalOpen] = useState(false);
+  const [museEngineScope, setMuseEngineScope] = useState<'bm' | 'selected'>('bm');
+  const [museEngineBm, setMuseEngineBm] = useState<string>('');
+  const [museEngineValue, setMuseEngineValue] = useState<'muse' | 'hook_image'>('muse');
+  const [isSubmittingMuseEngine, setIsSubmittingMuseEngine] = useState(false);
+
+  /** State Lọc Nhận Diện & Mô Tả */
+  const [filterBranding, setFilterBranding] = useState('');
+
+  /** State Modal Tạo Avatar & Ảnh Bìa (Muse Worker) Hàng Loạt */
+  const [isBulkBrandingModalOpen, setIsBulkBrandingModalOpen] = useState(false);
+  const [isSubmittingBulkBranding, setIsSubmittingBulkBranding] = useState(false);
+  const [bulkBrandingScope, setBulkBrandingScope] = useState<'selected' | 'missing' | 'all'>('selected');
+  const [brandingGenAvatar, setBrandingGenAvatar] = useState(true);
+  const [brandingGenCover, setBrandingGenCover] = useState(true);
+  const [brandingAutoApplyFB, setBrandingAutoApplyFB] = useState(true);
+
+  /** State Modal Tác Vụ Riêng Biệt: Mô Tả Fanpage Tiếng Anh Chuẩn Mỹ (100% US English) */
+  const [isBulkDescriptionModalOpen, setIsBulkDescriptionModalOpen] = useState(false);
+  const [descActiveStep, setDescActiveStep] = useState<1 | 2>(1);
+  const [isGeneratingDescriptions, setIsGeneratingDescriptions] = useState(false);
+  const [isSyncingDescriptions, setIsSyncingDescriptions] = useState(false);
+  const [descriptionResults, setDescriptionResults] = useState<Array<{
+    pageId: string;
+    fbPageId: string;
+    pageName: string;
+    category: string;
+    bio: string;
+    description: string;
+    status: 'PENDING' | 'GENERATED' | 'SYNCED' | 'FAILED';
+    error?: string;
+  }>>([]);
+
   const uniqueOwners = Array.from(new Set(pages.map(p => p.ownerName).filter(Boolean)));
   const uniqueBusinesses = Array.from(new Set(pages.map(p => p.businessName).filter(Boolean)));
   const uniqueTags = Array.from(new Set(pages.flatMap(p => p.tags || [])));
+
+  /** Danh sách App Meta duy nhất kèm số lượng Page */
+  const uniqueApps = useMemo(() => {
+    const appMap = new Map<string, { appId: string; appName: string; count: number }>();
+    pages.forEach(p => {
+      const id = (p.appId || '').trim();
+      const name = (p.appName || '').trim();
+      if (!id && !name) return;
+      const key = id || name;
+      if (!appMap.has(key)) {
+        appMap.set(key, {
+          appId: id,
+          appName: name || (p.businessId ? 'Meta App' : 'Facebook App'),
+          count: 0
+        });
+      }
+      appMap.get(key)!.count++;
+    });
+
+    return Array.from(appMap.values()).map(app => {
+      const shortId = app.appId ? (app.appId.length > 8 ? `...${app.appId.slice(-6)}` : app.appId) : '';
+      const label = app.appId
+        ? `${app.appName} (${shortId}) - ${app.count} Page`
+        : `${app.appName} - ${app.count} Page`;
+      return {
+        value: app.appId || app.appName,
+        label,
+        displayName: app.appName,
+        appId: app.appId,
+        count: app.count
+      };
+    });
+  }, [pages]);
 
   // Đếm số lượng page theo từng trạng thái lỗi / checkpoint / die
   const failedPostsPagesCount = pages.filter(p => (p.failedPostsCount || 0) > 0).length;
   const checkpointPagesCount = pages.filter(p => p.isCheckpointBlocked).length;
   const deadPagesCount = pages.filter(p => p.isDead || p.status === 'expired' || p.status === 'die' || p.status === 'invalid' || p.status === 'restricted').length;
+
+  // Đếm số lượng page theo trạng thái nhận diện & mô tả
+  const missingCoverCount = pages.filter(p => !p.branding_cover_url && p.branding_cover_status !== 'COMPLETED' && !p.cover_url).length;
+  const missingAvatarCount = pages.filter(p => !p.branding_avatar_url && p.branding_avatar_status !== 'COMPLETED').length;
+  const missingDescCount = pages.filter(p => !p.page_bio && !p.page_description).length;
+  const pendingMuseCount = pages.filter(p => p.branding_avatar_status === 'PENDING' || p.branding_cover_status === 'PENDING').length;
+
+  const brandingFilterOptions = [
+    { value: '', label: 'Tất cả Nhận Diện & Mô Tả' },
+    { value: 'missing_cover', label: `🖼️ Chưa có Ảnh Bìa (${missingCoverCount})` },
+    { value: 'missing_avatar', label: `👤 Chưa có Avatar (${missingAvatarCount})` },
+    { value: 'missing_desc', label: `📝 Chưa có Mô Tả (${missingDescCount})` },
+    { value: 'missing_both', label: `⚠️ Thiếu cả Bìa & Avatar` },
+    { value: 'pending_muse', label: `⏳ Đang chờ Muse (${pendingMuseCount})` },
+  ];
 
   const statusFilterOptions = [
     { value: '', label: 'Tất cả trạng thái' },
@@ -716,10 +860,20 @@ export default function FacebookPages() {
     let match = true;
     if (filterOwner && p.ownerName !== filterOwner) match = false;
     if (filterBusiness && p.businessName !== filterBusiness) match = false;
+    if (filterApp && p.appId !== filterApp && p.appName !== filterApp) match = false;
     if (filterTag && (!p.tags || !p.tags.includes(filterTag))) match = false;
     if (filterStatus === 'failed_posts' && !((p.failedPostsCount || 0) > 0)) match = false;
     if (filterStatus === 'checkpoint' && !p.isCheckpointBlocked) match = false;
     if (filterStatus === 'dead' && !(p.isDead || p.status === 'expired' || p.status === 'die' || p.status === 'invalid' || p.status === 'restricted')) match = false;
+    if (filterBranding === 'missing_cover' && (p.branding_cover_url || p.branding_cover_status === 'COMPLETED' || p.cover_url)) match = false;
+    if (filterBranding === 'missing_avatar' && (p.branding_avatar_url || p.branding_avatar_status === 'COMPLETED')) match = false;
+    if (filterBranding === 'missing_desc' && (p.page_bio || p.page_description)) match = false;
+    if (filterBranding === 'missing_both') {
+      const hasCover = p.branding_cover_url || p.branding_cover_status === 'COMPLETED' || p.cover_url;
+      const hasAvatar = p.branding_avatar_url || p.branding_avatar_status === 'COMPLETED';
+      if (hasCover || hasAvatar) match = false;
+    }
+    if (filterBranding === 'pending_muse' && p.branding_avatar_status !== 'PENDING' && p.branding_cover_status !== 'PENDING') match = false;
     if (filterSearch && filterSearch.trim().length > 0) {
       const q = filterSearch.toLowerCase().trim();
       const nameMatch = (p.name || '').toLowerCase().includes(q);
@@ -757,6 +911,21 @@ export default function FacebookPages() {
     const bmIds = bmPages.map(p => p.id);
     setSelectedPageIds(prev => Array.from(new Set([...prev, ...bmIds])));
     ztteam_showToast(`Đã chọn toàn bộ ${bmIds.length} Page thuộc BM "${bmName}"`, 'info');
+  };
+
+  /** Chọn nhanh theo Meta App */
+  const handleSelectByApp = (appKey: string) => {
+    const appPages = pages.filter(p => (p.appId === appKey || p.appName === appKey) && p.isActive !== false);
+    const appIds = appPages.map(p => p.id);
+    const allSelected = appIds.length > 0 && appIds.every(id => selectedPageIds.includes(id));
+    if (allSelected) {
+      setSelectedPageIds(prev => prev.filter(id => !appIds.includes(id)));
+      ztteam_showToast(`Đã bỏ chọn ${appIds.length} Page thuộc App`, 'info');
+    } else {
+      setSelectedPageIds(prev => Array.from(new Set([...prev, ...appIds])));
+      const appInfo = uniqueApps.find(a => a.value === appKey);
+      ztteam_showToast(`Đã chọn toàn bộ ${appIds.length} Page thuộc App "${appInfo?.displayName || appKey}"`, 'info');
+    }
   };
 
   /** Chọn nhanh theo Nick cá nhân */
@@ -931,6 +1100,189 @@ export default function FacebookPages() {
       ztteam_showToast(err.response?.data?.message || err.message || 'Lỗi khi cập nhật hạng mục hàng loạt', 'error');
     } finally {
       setIsSubmittingBulkCategory(false);
+    }
+  };
+
+  /** ZTTeam: Danh sách Page áp dụng cho modal engine video */
+  const museEngineTargetPages = museEngineScope === 'bm'
+    ? pages.filter(p => p.businessName === museEngineBm && p.isActive !== false)
+    : pages.filter(p => selectedPageIds.includes(p.id));
+
+  /** ZTTeam: Đổi engine tạo video (Muse / Hook) theo BM hoặc các Page đã chọn - không đụng lịch đăng */
+  const handleBulkVideoEngineSubmit = async () => {
+    if (museEngineScope === 'bm' && !museEngineBm) {
+      ztteam_showToast('Vui lòng chọn Business Manager (BM)', 'error');
+      return;
+    }
+    if (museEngineTargetPages.length === 0) {
+      ztteam_showToast('Không có Fanpage nào để áp dụng', 'error');
+      return;
+    }
+    const engineLabel = museEngineValue === 'muse' ? 'Muse (ảnh đại diện + câu lệnh cố định)' : 'Hook Image (render trên server)';
+    const confirm = await ztteam_showConfirm(
+      'Xác nhận đổi kiểu tạo video',
+      `Chuyển ${museEngineTargetPages.length} Fanpage sang tạo video bằng ${engineLabel}?`
+    );
+    if (!confirm) return;
+
+    try {
+      setIsSubmittingMuseEngine(true);
+      const pageIds = museEngineTargetPages.map(p => (p as any).internalId || p.id);
+      const res = await api.post('/facebook/pages/bulk-video-engine', { pageIds, videoEngine: museEngineValue });
+      if (res.data?.success) {
+        ztteam_showToast(`Đã chuyển ${res.data.count} Fanpage sang ${museEngineValue === 'muse' ? 'Muse' : 'Hook Image'}`, 'success');
+        setIsMuseEngineModalOpen(false);
+        await ztteam_fetchPagesFromDB();
+      }
+    } catch (err: any) {
+      ztteam_showToast(err.response?.data?.message || err.message || 'Lỗi khi đổi kiểu tạo video', 'error');
+    } finally {
+      setIsSubmittingMuseEngine(false);
+    }
+  };
+
+  /** Xử lý xếp hàng tạo Ảnh Bìa & Avatar Theo Chủ Đề (Muse.ai Worker) */
+  const handleBulkBrandingSubmit = async () => {
+    let targetPageIds: string[] = [];
+    if (bulkBrandingScope === 'selected') {
+      targetPageIds = selectedPageIds;
+    } else if (bulkBrandingScope === 'missing') {
+      targetPageIds = pages
+        .filter(p => p.isActive !== false && ((!p.branding_cover_url && !p.cover_url) || !p.branding_avatar_url))
+        .map(p => p.id);
+    } else {
+      targetPageIds = currentTabPages.map(p => p.id);
+    }
+
+    if (targetPageIds.length === 0) {
+      ztteam_showToast('Không tìm thấy Fanpage nào thỏa mãn phạm vi đã chọn', 'error');
+      return;
+    }
+
+    const types: ('avatar' | 'cover')[] = [];
+    if (brandingGenAvatar) types.push('avatar');
+    if (brandingGenCover) types.push('cover');
+    if (types.length === 0) {
+      ztteam_showToast('Vui lòng chọn ít nhất 1 định dạng ảnh cần tạo (Avatar hoặc Ảnh Bìa)', 'error');
+      return;
+    }
+
+    try {
+      setIsSubmittingBulkBranding(true);
+      const resolvedPageIds = targetPageIds.map(selId => {
+        const found = pages.find(p => p.id === selId || (p as any).internalId === selId);
+        return (found as any)?.internalId || selId;
+      });
+
+      const res = await api.post('/facebook/branding/bulk-queue', {
+        pageIds: resolvedPageIds,
+        types,
+        autoApplyFacebook: brandingAutoApplyFB,
+      });
+
+      if (res.data?.success) {
+        ztteam_showToast(res.data.message || `Đã xếp hàng ${res.data.totalJobs} tác vụ vào Muse Worker!`, 'success');
+        setIsBulkBrandingModalOpen(false);
+        await ztteam_fetchPagesFromDB();
+      }
+    } catch (err: any) {
+      ztteam_showToast(err.response?.data?.message || err.message || 'Lỗi khi xếp hàng Muse Worker', 'error');
+    } finally {
+      setIsSubmittingBulkBranding(false);
+    }
+  };
+
+  /** Mở Modal Tác Vụ Riêng Biệt Mô Tả Fanpage Tiếng Anh Chuẩn Mỹ */
+  const handleOpenDescriptionModal = () => {
+    let targetPages: any[] = [];
+    if (selectedPageIds.length > 0) {
+      targetPages = pages.filter(p => selectedPageIds.includes(p.id) || selectedPageIds.includes((p as any).internalId));
+    } else {
+      targetPages = currentTabPages;
+    }
+
+    if (targetPages.length === 0) {
+      ztteam_showToast('Không có Fanpage nào để tạo mô tả', 'error');
+      return;
+    }
+
+    const initialList = targetPages.map(page => ({
+      pageId: (page as any).internalId || page.id,
+      fbPageId: page.fb_page_id || page.id,
+      pageName: page.name || 'Fanpage',
+      category: page.category || 'General',
+      bio: page.page_bio || '',
+      description: page.page_description || '',
+      status: ((page.page_bio || page.page_description) ? 'GENERATED' : 'PENDING') as any,
+    }));
+    setDescriptionResults(initialList);
+    setDescActiveStep(1);
+    setIsBulkDescriptionModalOpen(true);
+  };
+
+  /** Sinh mô tả tiếng Anh 100% bằng AI theo chủ đề */
+  const handleBulkGenerateDescriptionsSubmit = async () => {
+    if (descriptionResults.length === 0) return;
+    try {
+      setIsGeneratingDescriptions(true);
+      const pageIds = descriptionResults.map(r => r.pageId);
+      const res = await api.post('/facebook/branding/descriptions/bulk-generate', { pageIds });
+      if (res.data?.success && Array.isArray(res.data.results)) {
+        const returnedMap = new Map(res.data.results.map((r: any) => [r.pageId, r]));
+        setDescriptionResults(prev => prev.map(item => {
+          const found = returnedMap.get(item.pageId) as any;
+          if (found && found.success) {
+            return {
+              ...item,
+              bio: found.bio || item.bio,
+              description: found.description || item.description,
+              status: 'GENERATED',
+            };
+          } else if (found && !found.success) {
+            return {
+              ...item,
+              status: 'FAILED',
+              error: found.error || 'Lỗi sinh mô tả',
+            };
+          }
+          return item;
+        }));
+        ztteam_showToast(`Đã sinh mô tả tiếng Anh cho ${res.data.totalSuccess}/${res.data.total} Fanpage!`, 'success');
+        await ztteam_fetchPagesFromDB();
+      }
+    } catch (err: any) {
+      ztteam_showToast(err.response?.data?.message || err.message || 'Lỗi khi tạo mô tả AI', 'error');
+    } finally {
+      setIsGeneratingDescriptions(false);
+    }
+  };
+
+  /** Đồng bộ mô tả tiếng Anh lên Facebook hàng loạt */
+  const handleBulkSyncDescriptionsSubmit = async () => {
+    if (descriptionResults.length === 0) return;
+    try {
+      setIsSyncingDescriptions(true);
+      // Lưu lại thay đổi nếu user đã sửa trực tiếp trên ô text
+      for (const item of descriptionResults) {
+        if (item.bio || item.description) {
+          await api.post('/facebook/branding/descriptions/sync-single', {
+            pageId: item.pageId,
+            bio: item.bio,
+            description: item.description,
+          }).catch(() => {});
+        }
+      }
+      const pageIds = descriptionResults.map(r => r.pageId);
+      const res = await api.post('/facebook/branding/descriptions/bulk-sync', { pageIds });
+      if (res.data?.success) {
+        ztteam_showToast(`Đã đồng bộ lên Facebook thành công cho ${res.data.totalSuccess}/${res.data.total} Fanpage!`, 'success');
+        setDescriptionResults(prev => prev.map(item => ({ ...item, status: 'SYNCED' })));
+        await ztteam_fetchPagesFromDB();
+      }
+    } catch (err: any) {
+      ztteam_showToast(err.response?.data?.message || err.message || 'Lỗi khi đồng bộ lên Facebook', 'error');
+    } finally {
+      setIsSyncingDescriptions(false);
     }
   };
 
@@ -1281,6 +1633,17 @@ export default function FacebookPages() {
                 className="flex-1 sm:w-48"
               />
             )}
+            {uniqueApps.length > 0 && (
+              <CustomDropdown
+                value={filterApp}
+                onChange={(val) => setFilterApp(val)}
+                options={[
+                  { value: '', label: 'Tất cả Meta App' },
+                  ...uniqueApps.map(app => ({ value: app.value, label: app.label }))
+                ]}
+                className="flex-1 sm:w-52"
+              />
+            )}
             {uniqueOwners.length > 0 && (
               <CustomDropdown
                 value={filterOwner}
@@ -1296,6 +1659,12 @@ export default function FacebookPages() {
               value={filterStatus}
               onChange={(val) => setFilterStatus(val)}
               options={statusFilterOptions}
+              className="flex-1 sm:w-56"
+            />
+            <CustomDropdown
+              value={filterBranding}
+              onChange={(val) => setFilterBranding(val)}
+              options={brandingFilterOptions}
               className="flex-1 sm:w-56"
             />
             <button onClick={() => ztteam_fetchPagesFromDB()} disabled={isLoading} className="px-3 py-2 rounded-full bg-fb-surface-hover text-fb-text-muted hover:text-fb-text text-xs font-medium flex items-center justify-center gap-1.5 disabled:opacity-50 transition-colors shrink-0">
@@ -1331,6 +1700,31 @@ export default function FacebookPages() {
               </button>
             )}
 
+            {filterApp && (
+              <button
+                onClick={() => handleSelectByApp(filterApp)}
+                className="px-3 py-1 rounded-lg bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-400 font-bold flex items-center gap-1.5 transition-colors border border-emerald-500/30"
+              >
+                <span className="material-symbols-outlined text-sm">apps</span>
+                <span>
+                  {pages.filter(p => (p.appId === filterApp || p.appName === filterApp) && p.isActive !== false).length > 0 &&
+                  pages.filter(p => (p.appId === filterApp || p.appName === filterApp) && p.isActive !== false).every(p => selectedPageIds.includes(p.id))
+                    ? `Bỏ chọn cả App (${uniqueApps.find(a => a.value === filterApp)?.displayName || filterApp})`
+                    : `Chọn cả App: ${uniqueApps.find(a => a.value === filterApp)?.displayName || filterApp}`}
+                </span>
+              </button>
+            )}
+
+            {filterApp && (
+              <button
+                onClick={() => setFilterApp('')}
+                className="px-3 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 font-bold flex items-center gap-1.5 transition-colors border border-slate-600/40"
+              >
+                <span className="material-symbols-outlined text-sm text-emerald-400">filter_alt_off</span>
+                <span>Bỏ lọc App</span>
+              </button>
+            )}
+
             {filterOwner && (
               <button
                 onClick={() => handleSelectByOwner(filterOwner)}
@@ -1351,8 +1745,36 @@ export default function FacebookPages() {
               </button>
             )}
 
+            {filterBranding && (
+              <button
+                onClick={() => setFilterBranding('')}
+                className="px-3 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 font-bold flex items-center gap-1.5 transition-colors border border-slate-600/40"
+              >
+                <span className="material-symbols-outlined text-sm text-cyan-400">filter_alt_off</span>
+                <span>Bỏ lọc nhận diện</span>
+              </button>
+            )}
+
             {/** Phím tắt Thao Tác Hàng Loạt Nhanh */}
             <div className="flex items-center gap-1.5 pl-1 border-l border-slate-700/60">
+              <button
+                onClick={() => navigate('/facebook/branding-muse')}
+                className="px-3 py-1 rounded-lg bg-cyan-600/20 hover:bg-cyan-600/30 text-cyan-300 font-bold flex items-center gap-1.5 transition-colors border border-cyan-500/40"
+                title="Mở studio Tạo ảnh bìa & avatar theo chủ đề tự động bằng Muse.ai Worker"
+              >
+                <span className="material-symbols-outlined text-sm">palette</span>
+                <span>Tạo Avatar & Bìa (Muse)</span>
+              </button>
+
+              <button
+                onClick={() => handleOpenDescriptionModal()}
+                className="px-3 py-1 rounded-lg bg-emerald-600/20 hover:bg-emerald-600/30 text-emerald-300 font-bold flex items-center gap-1.5 transition-colors border border-emerald-500/40"
+                title="Tác vụ riêng biệt: Thêm mô tả & Bio fanpage theo chủ đề chuẩn 100% tiếng Anh Mỹ"
+              >
+                <span className="material-symbols-outlined text-sm">edit_note</span>
+                <span>Mô Tả Fanpage (AI US)</span>
+              </button>
+
               <button
                 onClick={() => {
                   if (selectedPageIds.length === 0) {
@@ -1360,11 +1782,11 @@ export default function FacebookPages() {
                   }
                   setIsBulkScheduleModalOpen(true);
                 }}
-                className="px-3 py-1 rounded-lg bg-emerald-600/20 hover:bg-emerald-600/30 text-emerald-300 font-bold flex items-center gap-1.5 transition-colors border border-emerald-500/40"
+                className="px-3 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 font-bold flex items-center gap-1.5 transition-colors border border-slate-700/50"
                 title="Áp dụng lịch 4 bài/ngày rải lệch 2 phút cho các Page đã chọn hoặc toàn bộ Page"
               >
-                <span className="material-symbols-outlined text-sm">schedule</span>
-                <span>Lịch Đăng Chuẩn (Lệch 2p)</span>
+                <span className="material-symbols-outlined text-sm text-emerald-400">schedule</span>
+                <span>Lịch Đăng</span>
               </button>
 
               <button
@@ -1374,11 +1796,11 @@ export default function FacebookPages() {
                   }
                   setIsBulkSourceModalOpen(true);
                 }}
-                className="px-3 py-1 rounded-lg bg-blue-600/20 hover:bg-blue-600/30 text-blue-300 font-bold flex items-center gap-1.5 transition-colors border border-blue-500/40"
+                className="px-3 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 font-bold flex items-center gap-1.5 transition-colors border border-slate-700/50"
                 title="Gán website WordPress nguồn cho các Page đã chọn hoặc toàn bộ Page"
               >
-                <span className="material-symbols-outlined text-sm">rss_feed</span>
-                <span>Gán Nguồn Cào</span>
+                <span className="material-symbols-outlined text-sm text-blue-400">rss_feed</span>
+                <span>Nguồn Cào</span>
               </button>
 
               <button
@@ -1388,11 +1810,23 @@ export default function FacebookPages() {
                   }
                   setIsBulkCategoryModalOpen(true);
                 }}
-                className="px-3 py-1 rounded-lg bg-cyan-600/20 hover:bg-cyan-600/30 text-cyan-300 font-bold flex items-center gap-1.5 transition-colors border border-cyan-500/40"
+                className="px-3 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 font-bold flex items-center gap-1.5 transition-colors border border-slate-700/50"
                 title="Thay đổi hạng mục (Category) Fanpage hàng loạt theo BM hoặc các Page đã chọn"
               >
-                <span className="material-symbols-outlined text-sm">category</span>
-                <span>Đổi Hạng Mục</span>
+                <span className="material-symbols-outlined text-sm text-cyan-400">category</span>
+                <span>Hạng Mục</span>
+              </button>
+
+              <button
+                onClick={() => {
+                  if (!museEngineBm && uniqueBusinesses.length > 0) setMuseEngineBm(uniqueBusinesses[0] as string);
+                  setIsMuseEngineModalOpen(true);
+                }}
+                className="px-3 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 font-bold flex items-center gap-1.5 transition-colors border border-slate-700/50"
+                title="Bật/tắt tạo video bằng Muse theo BM hoặc các Page đã chọn"
+              >
+                <span className="material-symbols-outlined text-sm text-fuchsia-400">movie_filter</span>
+                <span>Video Muse</span>
               </button>
             </div>
           </div>
@@ -1430,6 +1864,7 @@ export default function FacebookPages() {
                   handleToggleActive={handleTogglePageActive}
                   isSelected={selectedPageIds.includes(page.id)}
                   onToggleSelect={handleToggleSelectPage}
+                  onFilterByApp={(appKey: string) => setFilterApp(appKey)}
                 />
               ))}
             </div>
@@ -1731,6 +2166,114 @@ export default function FacebookPages() {
       )}
 
       {/** MODAL ĐỔI HẠNG MỤC FANPAGE HÀNG LOẠT (BULK CATEGORY UPDATE) */}
+      {isMuseEngineModalOpen && (
+        <div className="fixed inset-0 bg-slate-950/80 backdrop-blur-md z-50 flex items-center justify-center p-4">
+          <div className="bg-fb-surface w-full max-w-lg rounded-3xl p-6 shadow-2xl space-y-5 border border-slate-700/60 flex flex-col max-h-[90vh] overflow-y-auto">
+            <div className="flex items-center justify-between pb-2 border-b border-fb-surface-hover/50">
+              <div className="flex items-center gap-2.5">
+                <div className="w-10 h-10 rounded-xl bg-fuchsia-500/20 text-fuchsia-400 flex items-center justify-center shadow-md">
+                  <span className="material-symbols-outlined">movie_filter</span>
+                </div>
+                <div>
+                  <h3 className="font-black text-lg text-fb-text">Tạo Video Bằng Muse</h3>
+                  <p className="text-xs text-fb-text-muted">Chọn kiểu tạo video theo BM hoặc Page đã chọn</p>
+                </div>
+              </div>
+              <button
+                onClick={() => setIsMuseEngineModalOpen(false)}
+                className="w-8 h-8 rounded-full hover:bg-fb-surface-hover flex items-center justify-center text-fb-text-muted hover:text-white transition-colors"
+              >
+                <span className="material-symbols-outlined text-base">close</span>
+              </button>
+            </div>
+
+            <div className="space-y-4">
+              <div>
+                <label className="block text-xs font-bold text-fb-text mb-1.5">1. Phạm Vi Áp Dụng</label>
+                <div className="grid grid-cols-2 gap-2 text-xs">
+                  {([['bm', 'corporate_fare', 'Theo Business Manager', 'Toàn bộ Fanpage đang hoạt động của BM.'], ['selected', 'checklist', 'Theo Fanpage đã chọn', `${selectedPageIds.length} Fanpage đang được tích chọn.`]] as const).map(([val, icon, title, desc]) => (
+                    <div
+                      key={val}
+                      onClick={() => setMuseEngineScope(val)}
+                      className={`p-3 rounded-xl border cursor-pointer transition-all ${museEngineScope === val ? 'bg-fuchsia-500/15 border-fuchsia-500/50 text-white font-bold' : 'bg-slate-800/40 border-slate-700/60 text-fb-text-muted hover:border-slate-500'}`}
+                    >
+                      <div className="flex items-center gap-2 mb-1">
+                        <span className="material-symbols-outlined text-sm text-fuchsia-400">{icon}</span>
+                        <span>{title}</span>
+                      </div>
+                      <p className="text-[10px] text-slate-400 font-normal leading-tight">{desc}</p>
+                    </div>
+                  ))}
+                </div>
+              </div>
+
+              {museEngineScope === 'bm' && (
+                <div>
+                  <label className="block text-xs font-bold text-fb-text mb-1.5">Chọn Business Manager <span className="text-red-400">*</span></label>
+                  <CustomDropdown
+                    value={museEngineBm}
+                    onChange={(val) => setMuseEngineBm(val)}
+                    options={[
+                      { value: '', label: '-- Chọn Business Manager --' },
+                      ...uniqueBusinesses.map(bm => {
+                        const bmPages = pages.filter(p => p.businessName === bm && p.isActive !== false);
+                        const museCount = bmPages.filter(p => p.videoEngine === 'muse').length;
+                        return { value: bm as string, label: `${bm} (${bmPages.length} Fanpage, ${museCount} đang dùng Muse)` };
+                      })
+                    ]}
+                  />
+                </div>
+              )}
+
+              <div>
+                <label className="block text-xs font-bold text-fb-text mb-1.5">2. Kiểu Tạo Video</label>
+                <div className="grid grid-cols-2 gap-2 text-xs">
+                  {([['muse', 'Muse', 'Ảnh đại diện bài + câu lệnh cố định, worker Muse trên máy tạo.'], ['hook_image', 'Hook Image', 'Render tự động trên server (mặc định).']] as const).map(([val, title, desc]) => (
+                    <div
+                      key={val}
+                      onClick={() => setMuseEngineValue(val)}
+                      className={`p-3 rounded-xl border cursor-pointer transition-all ${museEngineValue === val ? 'bg-fuchsia-500/15 border-fuchsia-500/50 text-white font-bold' : 'bg-slate-800/40 border-slate-700/60 text-fb-text-muted hover:border-slate-500'}`}
+                    >
+                      <div className="mb-1">{title}</div>
+                      <p className="text-[10px] text-slate-400 font-normal leading-tight">{desc}</p>
+                    </div>
+                  ))}
+                </div>
+              </div>
+
+              {museEngineValue === 'muse' && (
+                <div className="text-[11px] text-slate-400 bg-slate-800/40 border border-slate-700/60 rounded-xl p-3 leading-relaxed">
+                  Cần bật <code className="text-white">start_all_muse_us.bat</code> trên máy tính (3 trình duyệt IP Mỹ). Bài chờ Muse quá 3 giờ sẽ tự render Hook dự phòng để Page không bị trống bài.
+                </div>
+              )}
+
+              <div className="text-xs text-fb-text-muted">
+                Sẽ áp dụng cho <b className="text-white">{museEngineTargetPages.length}</b> Fanpage
+                {museEngineTargetPages.length > 0 && (
+                  <span> ({museEngineTargetPages.filter(p => p.videoEngine === 'muse').length} đang dùng Muse)</span>
+                )}
+              </div>
+            </div>
+
+            <div className="flex justify-end gap-2 pt-2 border-t border-fb-surface-hover/50">
+              <button
+                onClick={() => setIsMuseEngineModalOpen(false)}
+                className="px-4 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 text-xs font-bold"
+              >
+                Hủy
+              </button>
+              <button
+                onClick={handleBulkVideoEngineSubmit}
+                disabled={isSubmittingMuseEngine || museEngineTargetPages.length === 0}
+                className="px-4 py-2 rounded-xl bg-gradient-to-r from-fuchsia-600 to-purple-600 hover:opacity-90 text-white text-xs font-bold disabled:opacity-50"
+              >
+                {isSubmittingMuseEngine ? 'Đang cập nhật...' : `Xác nhận (${museEngineTargetPages.length} Page)`}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
       {isBulkCategoryModalOpen && (
         <div className="fixed inset-0 bg-slate-950/80 backdrop-blur-md z-50 flex items-center justify-center p-4">
           <div className="bg-fb-surface w-full max-w-lg rounded-3xl p-6 shadow-2xl space-y-5 border border-slate-700/60 flex flex-col max-h-[90vh] overflow-y-auto">
@@ -2264,22 +2807,23 @@ export default function FacebookPages() {
         </div>
       )}
 
-      {/** MODAL ĐỔI HẠNG MỤC (CATEGORY) HÀNG LOẠT */}
-      {isBulkCategoryModalOpen && (
+      {/** MODAL TẠO AVATAR & ẢNH BÌA THEO CHỦ ĐỀ (MUSE.AI WORKER) */}
+      {isBulkBrandingModalOpen && (
         <div className="fixed inset-0 bg-slate-950/80 backdrop-blur-md z-50 flex items-center justify-center p-4">
-          <div className="bg-fb-surface w-full max-w-lg rounded-3xl p-6 shadow-2xl space-y-5 border border-slate-700/60 flex flex-col max-h-[90vh] overflow-y-auto">
+          <div className="bg-fb-surface w-full max-w-xl rounded-3xl p-6 shadow-2xl space-y-5 border border-slate-700/60 flex flex-col max-h-[92vh] overflow-y-auto">
+            {/** Header */}
             <div className="flex items-center justify-between pb-3 border-b border-fb-surface-hover/50">
               <div className="flex items-center gap-2.5">
                 <div className="w-10 h-10 rounded-xl bg-cyan-500/20 text-cyan-400 flex items-center justify-center shadow-md">
-                  <span className="material-symbols-outlined text-xl">category</span>
+                  <span className="material-symbols-outlined text-xl">palette</span>
                 </div>
                 <div>
-                  <h3 className="font-bold text-base text-fb-text">Đổi Hạng Mục Fanpage Hàng Loạt</h3>
-                  <p className="text-xs text-fb-text-muted">Cập nhật hạng mục (Category) trực tiếp lên Meta Facebook Graph API</p>
+                  <h3 className="font-bold text-base text-fb-text">Tạo Ảnh Bìa & Avatar Theo Chủ Đề</h3>
+                  <p className="text-xs text-fb-text-muted">Đưa vào hàng đợi để Muse.ai Worker tự động vẽ và cập nhật</p>
                 </div>
               </div>
               <button
-                onClick={() => setIsBulkCategoryModalOpen(false)}
+                onClick={() => setIsBulkBrandingModalOpen(false)}
                 className="w-8 h-8 rounded-full bg-fb-surface-hover hover:bg-fb-surface-hover/80 flex items-center justify-center text-fb-text-muted hover:text-white transition-colors"
               >
                 <span className="material-symbols-outlined text-lg">close</span>
@@ -2287,193 +2831,465 @@ export default function FacebookPages() {
             </div>
 
             <div className="space-y-4">
-              {/** PHẠM VI ÁP DỤNG: THEO BM HOẶC PAGE ĐÃ CHỌN */}
+              {/** PHẦN 1: PHẠM VI ÁP DỤNG */}
               <div className="bg-fb-surface-hover/20 p-4 rounded-2xl border border-fb-surface-hover/40 space-y-3">
                 <label className="block text-xs font-bold text-cyan-400 uppercase tracking-wider">
                   1. Phạm Vi Áp Dụng
                 </label>
-                <div className="grid grid-cols-2 gap-2">
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
                   <button
                     type="button"
-                    onClick={() => setBulkCategoryScope('selected')}
-                    className={`p-3 rounded-xl border text-left transition-all flex items-center gap-2.5 ${
-                      bulkCategoryScope === 'selected'
-                        ? 'bg-cyan-500/15 border-cyan-500/60 text-white font-bold shadow-md shadow-cyan-500/10'
+                    onClick={() => setBulkBrandingScope('selected')}
+                    className={`p-2.5 rounded-xl border text-left transition-all ${
+                      bulkBrandingScope === 'selected'
+                        ? 'bg-cyan-500/20 border-cyan-500/60 text-white font-bold shadow-sm'
                         : 'bg-slate-800/40 border-slate-700/60 text-fb-text-muted hover:border-slate-500'
                     }`}
                   >
-                    <span className="material-symbols-outlined text-base text-cyan-400">checklist</span>
-                    <div>
-                      <div className="text-xs font-bold text-white">Fanpage Đã Chọn</div>
-                      <div className="text-[10px] text-slate-400">({selectedPageIds.length} Page)</div>
-                    </div>
+                    <span className="text-xs font-bold text-white block">Fanpage Đã Chọn</span>
+                    <span className="text-[10px] text-cyan-400 font-mono block mt-0.5">{selectedPageIds.length} Page</span>
                   </button>
 
                   <button
                     type="button"
-                    onClick={() => {
-                      setBulkCategoryScope('bm');
-                      if (!bulkCategoryBm && uniqueBusinesses.length > 0) {
-                        setBulkCategoryBm(uniqueBusinesses[0] as string);
-                      }
-                    }}
-                    className={`p-3 rounded-xl border text-left transition-all flex items-center gap-2.5 ${
-                      bulkCategoryScope === 'bm'
-                        ? 'bg-cyan-500/15 border-cyan-500/60 text-white font-bold shadow-md shadow-cyan-500/10'
+                    onClick={() => setBulkBrandingScope('missing')}
+                    className={`p-2.5 rounded-xl border text-left transition-all ${
+                      bulkBrandingScope === 'missing'
+                        ? 'bg-cyan-500/20 border-cyan-500/60 text-white font-bold shadow-sm'
                         : 'bg-slate-800/40 border-slate-700/60 text-fb-text-muted hover:border-slate-500'
                     }`}
                   >
-                    <span className="material-symbols-outlined text-base text-blue-400">corporate_fare</span>
-                    <div>
-                      <div className="text-xs font-bold text-white">Theo Doanh Nghiệp (BM)</div>
-                      <div className="text-[10px] text-slate-400">Toàn bộ Page trong BM</div>
-                    </div>
+                    <span className="text-xs font-bold text-white block">Trang Chưa Có Bìa/Avatar</span>
+                    <span className="text-[10px] text-amber-400 font-mono block mt-0.5">
+                      {pages.filter(p => p.isActive !== false && ((!p.branding_cover_url && !p.cover_url) || !p.branding_avatar_url)).length} Page
+                    </span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => setBulkBrandingScope('all')}
+                    className={`p-2.5 rounded-xl border text-left transition-all ${
+                      bulkBrandingScope === 'all'
+                        ? 'bg-cyan-500/20 border-cyan-500/60 text-white font-bold shadow-sm'
+                        : 'bg-slate-800/40 border-slate-700/60 text-fb-text-muted hover:border-slate-500'
+                    }`}
+                  >
+                    <span className="text-xs font-bold text-white block">Tất Cả Đang Chạy</span>
+                    <span className="text-[10px] text-emerald-400 font-mono block mt-0.5">{activePages.length} Page</span>
                   </button>
                 </div>
-
-                {bulkCategoryScope === 'bm' && (
-                  <div className="pt-2 animate-in fade-in duration-200">
-                    <label className="block text-xs font-bold text-fb-text mb-1.5">
-                      Chọn Business Manager (BM):
-                    </label>
-                    <CustomDropdown
-                      value={bulkCategoryBm}
-                      onChange={(val) => setBulkCategoryBm(val)}
-                      options={uniqueBusinesses.map(b => {
-                        const count = pages.filter(p => p.businessName === b && p.isActive !== false).length;
-                        return {
-                          value: b as string,
-                          label: `🏢 ${b} (${count} Fanpage đang hoạt động)`
-                        };
-                      })}
-                      className="w-full"
-                    />
-                  </div>
-                )}
               </div>
 
-              {/** CHỌN HẠNG MỤC MỚI */}
+              {/** PHẦN 2: CHỌN ĐỊNH DẠNG CẦN TẠO */}
               <div className="bg-fb-surface-hover/20 p-4 rounded-2xl border border-fb-surface-hover/40 space-y-3">
                 <label className="block text-xs font-bold text-cyan-400 uppercase tracking-wider">
-                  2. Chọn Hạng Mục Muốn Đổi
+                  2. Định Dạng Ảnh Cần Tạo Bằng Muse.ai
                 </label>
-                <div>
-                  <CustomDropdown
-                    value={bulkCategoryId}
-                    onChange={(val) => setBulkCategoryId(val)}
-                    options={FB_POPULAR_CATEGORIES.map(cat => ({
-                      value: cat.id,
-                      label: `${cat.name} — [${cat.desc}]`
-                    }))}
-                    className="w-full"
-                  />
-                </div>
-
-                {bulkCategoryId === 'custom' && (
-                  <div className="space-y-2.5 pt-2 animate-in fade-in duration-200">
-                    <div>
-                      <label className="block text-[11px] font-bold text-slate-300 mb-1">
-                        Facebook Category ID (Bắt buộc):
-                      </label>
-                      <input
-                        type="text"
-                        placeholder="Ví dụ: 196739023685716 hoặc 2214"
-                        value={bulkCategoryCustomId}
-                        onChange={(e) => setBulkCategoryCustomId(e.target.value)}
-                        className="w-full bg-slate-900 border border-slate-700 rounded-xl px-3 py-2 text-xs text-white focus:outline-none focus:border-cyan-500"
-                      />
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div
+                    onClick={() => setBrandingGenAvatar(!brandingGenAvatar)}
+                    className={`p-3 rounded-xl border cursor-pointer transition-all flex items-start gap-3 ${
+                      brandingGenAvatar
+                        ? 'bg-cyan-500/15 border-cyan-500/60 text-white'
+                        : 'bg-slate-800/30 border-slate-700/50 text-slate-400'
+                    }`}
+                  >
+                    <div className={`w-5 h-5 rounded-md border flex items-center justify-center shrink-0 mt-0.5 ${
+                      brandingGenAvatar ? 'bg-cyan-500 border-cyan-400 text-white' : 'border-slate-600 bg-slate-900'
+                    }`}>
+                      {brandingGenAvatar && <span className="material-symbols-outlined text-sm font-black">check</span>}
                     </div>
                     <div>
-                      <label className="block text-[11px] font-bold text-slate-300 mb-1">
-                        Tên Hạng Mục Hiển Thị:
-                      </label>
-                      <input
-                        type="text"
-                        placeholder="Ví dụ: Tin Tức & Truyền Thông"
-                        value={bulkCategoryCustomName}
-                        onChange={(e) => setBulkCategoryCustomName(e.target.value)}
-                        className="w-full bg-slate-900 border border-slate-700 rounded-xl px-3 py-2 text-xs text-white focus:outline-none focus:border-cyan-500"
-                      />
+                      <div className="text-xs font-bold flex items-center gap-1.5">
+                        <span className="material-symbols-outlined text-sm text-cyan-400">account_box</span>
+                        <span>Ảnh Đại Diện (Avatar 1:1)</span>
+                      </div>
+                      <p className="text-[11px] text-slate-400 mt-1 leading-relaxed">
+                        Logo biểu tượng 3D tối giản, phong cách hiện đại theo chủ đề (News, Pets, Auto, Story...)
+                      </p>
                     </div>
                   </div>
-                )}
+
+                  <div
+                    onClick={() => setBrandingGenCover(!brandingGenCover)}
+                    className={`p-3 rounded-xl border cursor-pointer transition-all flex items-start gap-3 ${
+                      brandingGenCover
+                        ? 'bg-blue-500/15 border-blue-500/60 text-white'
+                        : 'bg-slate-800/30 border-slate-700/50 text-slate-400'
+                    }`}
+                  >
+                    <div className={`w-5 h-5 rounded-md border flex items-center justify-center shrink-0 mt-0.5 ${
+                      brandingGenCover ? 'bg-blue-500 border-blue-400 text-white' : 'border-slate-600 bg-slate-900'
+                    }`}>
+                      {brandingGenCover && <span className="material-symbols-outlined text-sm font-black">check</span>}
+                    </div>
+                    <div>
+                      <div className="text-xs font-bold flex items-center gap-1.5">
+                        <span className="material-symbols-outlined text-sm text-blue-400">panorama</span>
+                        <span>Ảnh Bìa Fanpage (Cover 16:9)</span>
+                      </div>
+                      <p className="text-[11px] text-slate-400 mt-1 leading-relaxed">
+                        Banner điện ảnh Cinematic độ nét cao, bao quát không gian chủ đề Fanpage
+                      </p>
+                    </div>
+                  </div>
+                </div>
               </div>
 
-              {/** PREVIEW DANH SÁCH PAGE SẼ ĐƯỢC CẬP NHẬT */}
-              <div className="border border-slate-700/60 rounded-2xl overflow-hidden">
-                <div className="p-2.5 bg-slate-800/60 font-bold text-slate-300 text-[11px] border-b border-slate-700/60 flex items-center justify-between">
-                  <span>Xem trước Fanpage sẽ cập nhật:</span>
-                  <span className="text-[10px] text-cyan-400 font-mono">
-                    {(() => {
-                      const targetPages = bulkCategoryScope === 'bm'
-                        ? pages.filter(p => p.businessName === bulkCategoryBm && p.isActive !== false)
-                        : pages.filter(p => selectedPageIds.includes(p.id));
-                      return `${targetPages.length} Fanpage`;
-                    })()}
+              {/** PHẦN 3: TỰ ĐỘNG GẮN LÊN FACEBOOK */}
+              <div className="bg-fb-surface-hover/20 p-3.5 rounded-2xl border border-fb-surface-hover/40 flex items-center justify-between">
+                <div>
+                  <span className="font-bold text-fb-text block text-xs">Tự Động Gắn Lên Facebook</span>
+                  <span className="text-[11px] text-fb-text-muted">
+                    {brandingAutoApplyFB
+                      ? 'Bật: Khi Muse tạo xong, server tự động gọi Facebook Graph API gắn ảnh (published=false, không tạo bài rác)'
+                      : 'Tắt: Chỉ lưu ảnh về thư viện hệ thống để bạn vào xem trước và bấm duyệt thủ công'}
                   </span>
                 </div>
-                <div className="divide-y divide-slate-800/70 text-[11px] max-h-36 overflow-y-auto">
-                  {(() => {
-                    const targetPages = bulkCategoryScope === 'bm'
-                      ? pages.filter(p => p.businessName === bulkCategoryBm && p.isActive !== false)
-                      : pages.filter(p => selectedPageIds.includes(p.id));
+                <button
+                  type="button"
+                  onClick={() => setBrandingAutoApplyFB(!brandingAutoApplyFB)}
+                  className={`relative inline-flex h-6 w-11 items-center rounded-full transition-colors ${
+                    brandingAutoApplyFB ? 'bg-emerald-500' : 'bg-black/30 shadow-inner border border-white/5'
+                  }`}
+                >
+                  <span className={`inline-block h-4 w-4 transform rounded-full bg-white transition-transform ${brandingAutoApplyFB ? 'translate-x-6' : 'translate-x-1'}`} />
+                </button>
+              </div>
 
-                    if (targetPages.length === 0) {
-                      return (
-                        <div className="p-3 text-center text-slate-400 text-xs">
-                          Chưa có Fanpage nào được chọn
-                        </div>
-                      );
-                    }
-
-                    return targetPages.slice(0, 6).map(p => (
-                      <div key={p.id} className="p-2 bg-slate-900/40 flex items-center justify-between gap-2">
-                        <span className="font-bold text-white truncate max-w-[220px]">
-                          {p.name}
-                        </span>
-                        <span className="text-[10px] text-slate-400 truncate font-mono">
-                          Hạng mục cũ: <span className="text-amber-300">{p.category || 'Chưa có'}</span>
-                        </span>
-                      </div>
-                    ));
-                  })()}
-                  {(() => {
-                    const targetPages = bulkCategoryScope === 'bm'
-                      ? pages.filter(p => p.businessName === bulkCategoryBm && p.isActive !== false)
-                      : pages.filter(p => selectedPageIds.includes(p.id));
-                    if (targetPages.length > 6) {
-                      return (
-                        <div className="p-2 bg-slate-900/20 text-center text-slate-400 text-[10px] italic">
-                          ...và {targetPages.length - 6} Fanpage còn lại.
-                        </div>
-                      );
-                    }
-                    return null;
-                  })()}
+              {/** Hướng dẫn Worker */}
+              <div className="p-3 bg-slate-900/90 rounded-xl border border-slate-700/60 text-xs text-slate-300 space-y-1">
+                <div className="flex items-center gap-1.5 text-cyan-400 font-bold">
+                  <span className="material-symbols-outlined text-base">smart_toy</span>
+                  <span>Cách thức Muse Worker hoạt động:</span>
                 </div>
+                <p className="text-[11px] text-slate-400 leading-relaxed">
+                  Khi bạn bấm Xác Nhận, hệ thống sẽ đẩy các lệnh Prompt thông minh vào hàng đợi. File RPA <code>start_muse_worker.bat</code> trên máy tính của bạn sẽ tự động tạo ảnh trên Muse.ai và đẩy ngược về server mà bạn không cần phải làm thủ công.
+                </p>
               </div>
             </div>
 
             <div className="pt-3 border-t border-fb-surface-hover/50 flex items-center justify-end gap-2.5">
               <button
-                onClick={() => setIsBulkCategoryModalOpen(false)}
-                disabled={isSubmittingBulkCategory}
+                onClick={() => setIsBulkBrandingModalOpen(false)}
+                disabled={isSubmittingBulkBranding}
                 className="px-4 py-2 bg-fb-surface-hover hover:bg-fb-surface-hover/80 text-fb-text font-bold rounded-xl text-xs transition-colors"
               >
                 Hủy bỏ
               </button>
               <button
-                onClick={handleBulkUpdateCategorySubmit}
-                disabled={isSubmittingBulkCategory}
-                className="px-5 py-2 bg-gradient-to-r from-cyan-600 to-blue-600 hover:opacity-90 text-white font-bold rounded-xl text-xs flex items-center gap-2 shadow-lg shadow-cyan-500/25 transition-all disabled:opacity-50 cursor-pointer"
+                onClick={handleBulkBrandingSubmit}
+                disabled={isSubmittingBulkBranding || (!brandingGenAvatar && !brandingGenCover)}
+                className="px-5 py-2.5 bg-gradient-to-r from-cyan-600 to-blue-600 hover:opacity-90 text-white font-bold rounded-xl text-xs flex items-center gap-2 shadow-lg shadow-cyan-500/25 transition-all disabled:opacity-50 cursor-pointer"
               >
-                {isSubmittingBulkCategory ? (
-                  <span className="material-symbols-outlined animate-spin text-sm">sync</span>
+                {isSubmittingBulkBranding ? (
+                  <>
+                    <span className="material-symbols-outlined animate-spin text-sm">sync</span>
+                    <span>Đang xếp hàng...</span>
+                  </>
                 ) : (
-                  <span className="material-symbols-outlined text-sm">check_circle</span>
+                  <>
+                    <span className="material-symbols-outlined text-sm">rocket_launch</span>
+                    <span>Xác Nhận Đưa Vào Hàng Đợi Muse</span>
+                  </>
                 )}
-                <span>Xác nhận cập nhật hạng mục</span>
               </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/** MODAL TÁC VỤ RIÊNG BIỆT: TẠO MÔ TẢ FANPAGE TIẾNG ANH 100% */}
+      {isBulkDescriptionModalOpen && (
+        <div className="fixed inset-0 bg-slate-950/80 backdrop-blur-md z-50 flex items-center justify-center p-4">
+          <div className="bg-fb-surface w-full max-w-4xl rounded-3xl p-6 shadow-2xl space-y-5 border border-slate-700/60 flex flex-col max-h-[92vh] overflow-y-auto">
+            {/** Header */}
+            <div className="flex items-center justify-between pb-3 border-b border-fb-surface-hover/50">
+              <div className="flex items-center gap-2.5">
+                <div className="w-10 h-10 rounded-xl bg-emerald-500/20 text-emerald-400 flex items-center justify-center shadow-md">
+                  <span className="material-symbols-outlined text-xl">edit_note</span>
+                </div>
+                <div>
+                  <h3 className="font-bold text-base text-fb-text">Tác Vụ Riêng: Tạo Mô Tả Fanpage Chuẩn Mỹ (100% US English)</h3>
+                  <p className="text-xs text-fb-text-muted">Tự động viết Bio ngắn (&lt;100 ký tự) và Giới thiệu chi tiết theo đúng văn phong người Mỹ</p>
+                </div>
+              </div>
+              <button
+                onClick={() => setIsBulkDescriptionModalOpen(false)}
+                className="w-8 h-8 rounded-full bg-fb-surface-hover hover:bg-fb-surface-hover/80 flex items-center justify-center text-fb-text-muted hover:text-white transition-colors"
+              >
+                <span className="material-symbols-outlined text-lg">close</span>
+              </button>
+            </div>
+
+            {/** Step Navigation Bar */}
+            <div className="flex border-b border-fb-surface-hover/60 bg-slate-900/60 px-3 pt-2 rounded-xl gap-2">
+              <button
+                type="button"
+                onClick={() => setDescActiveStep(1)}
+                className={`px-4 py-2 font-bold text-xs flex items-center gap-2 border-b-2 rounded-t-lg transition-all ${
+                  descActiveStep === 1
+                    ? 'border-emerald-400 text-emerald-400 bg-emerald-500/10'
+                    : 'border-transparent text-slate-400 hover:text-white'
+                }`}
+              >
+                <span className="material-symbols-outlined text-base">auto_awesome</span>
+                <span>1. Sinh & Chỉnh Sửa Mô Tả AI ({descriptionResults.length} Page)</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setDescActiveStep(2)}
+                className={`px-4 py-2 font-bold text-xs flex items-center gap-2 border-b-2 rounded-t-lg transition-all ${
+                  descActiveStep === 2
+                    ? 'border-cyan-400 text-cyan-400 bg-cyan-500/10'
+                    : 'border-transparent text-slate-400 hover:text-white'
+                }`}
+              >
+                <span className="material-symbols-outlined text-base">cloud_upload</span>
+                <span>2. Đồng Bộ Lên Facebook</span>
+              </button>
+            </div>
+
+            {/** Tab Content */}
+            {descActiveStep === 1 ? (
+              <div className="space-y-4">
+                {/** An toàn & nút sinh nhanh */}
+                <div className="p-3 bg-emerald-500/10 rounded-xl border border-emerald-500/20 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 text-xs">
+                  <div className="flex items-center gap-2 text-emerald-300">
+                    <span className="material-symbols-outlined text-base text-emerald-400 shrink-0">verified_user</span>
+                    <span>An toàn 100%: Chỉ cập nhật trường mô tả trang, không ảnh hưởng đến token, nguồn cào hay bài đăng sẵn có.</span>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={handleBulkGenerateDescriptionsSubmit}
+                    disabled={isGeneratingDescriptions}
+                    className="px-4 py-2 bg-emerald-600 hover:bg-emerald-500 text-white font-bold rounded-xl text-xs flex items-center gap-1.5 shadow-md transition-all disabled:opacity-50 shrink-0 cursor-pointer"
+                  >
+                    {isGeneratingDescriptions ? (
+                      <>
+                        <span className="material-symbols-outlined animate-spin text-sm">sync</span>
+                        <span>Đang Sinh Mô Tả Chuẩn Mỹ...</span>
+                      </>
+                    ) : (
+                      <>
+                        <span className="material-symbols-outlined text-sm">auto_awesome</span>
+                        <span>Bắt Đầu Sinh Mô Tả Toàn Bộ</span>
+                      </>
+                    )}
+                  </button>
+                </div>
+
+                {/** Bảng xem và chỉnh sửa Bio & Description */}
+                <div className="border border-slate-700/60 rounded-2xl overflow-hidden bg-slate-900/60">
+                  <div className="divide-y divide-slate-800/80 max-h-[50vh] overflow-y-auto">
+                    {descriptionResults.map((item, idx) => (
+                      <div key={item.pageId} className="p-3.5 space-y-2 hover:bg-slate-800/30 transition-colors">
+                        <div className="flex items-center justify-between gap-2">
+                          <div className="flex items-center gap-2 min-w-0">
+                            <span className="w-5 h-5 rounded-full bg-slate-800 text-slate-400 text-[10px] flex items-center justify-center font-mono shrink-0">
+                              {idx + 1}
+                            </span>
+                            <span className="font-bold text-white text-xs truncate max-w-[240px]" title={item.pageName}>
+                              {item.pageName}
+                            </span>
+                            <span className="px-2 py-0.5 rounded text-[10px] bg-slate-800 text-cyan-300 border border-slate-700/50">
+                              {item.category || 'Tin tức'}
+                            </span>
+                          </div>
+
+                          <div className="flex items-center gap-1.5 shrink-0">
+                            {item.status === 'SYNCED' ? (
+                              <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-500/20 text-emerald-400 border border-emerald-500/30 flex items-center gap-1">
+                                <span className="material-symbols-outlined text-xs">check_circle</span> Đã đồng bộ FB
+                              </span>
+                            ) : item.status === 'GENERATED' ? (
+                              <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-cyan-500/20 text-cyan-400 border border-cyan-500/30 flex items-center gap-1">
+                                <span className="material-symbols-outlined text-xs">done</span> Sẵn sàng
+                              </span>
+                            ) : item.status === 'FAILED' ? (
+                              <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-red-500/20 text-red-400 border border-red-500/30 flex items-center gap-1">
+                                <span className="material-symbols-outlined text-xs">error</span> Lỗi
+                              </span>
+                            ) : (
+                              <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-slate-800 text-slate-400 border border-slate-700/50 flex items-center gap-1">
+                                <span className="material-symbols-outlined text-xs">schedule</span> Chờ sinh
+                              </span>
+                            )}
+
+                            {item.bio && (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  navigator.clipboard.writeText(item.bio);
+                                  ztteam_showToast(`Đã copy Bio của "${item.pageName}"`, 'info');
+                                }}
+                                className="px-2 py-1 bg-slate-800 hover:bg-slate-700 text-slate-300 rounded text-[10px] flex items-center gap-1 border border-slate-700/50 cursor-pointer"
+                                title="Copy Bio"
+                              >
+                                <span className="material-symbols-outlined text-xs">content_copy</span> Bio
+                              </button>
+                            )}
+                            {item.description && (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  navigator.clipboard.writeText(item.description);
+                                  ztteam_showToast(`Đã copy Giới thiệu của "${item.pageName}"`, 'info');
+                                }}
+                                className="px-2 py-1 bg-slate-800 hover:bg-slate-700 text-slate-300 rounded text-[10px] flex items-center gap-1 border border-slate-700/50 cursor-pointer"
+                                title="Copy Giới thiệu"
+                              >
+                                <span className="material-symbols-outlined text-xs">content_copy</span> About
+                              </button>
+                            )}
+                          </div>
+                        </div>
+
+                        <div className="grid grid-cols-1 md:grid-cols-2 gap-2 text-xs">
+                          <div>
+                            <div className="flex items-center justify-between text-[11px] text-slate-400 mb-1">
+                              <span>Tiểu sử ngắn (Bio &lt; 101 ký tự):</span>
+                              <span className="font-mono text-[10px] text-cyan-400">{(item.bio || '').length}/100</span>
+                            </div>
+                            <input
+                              type="text"
+                              value={item.bio}
+                              onChange={(e) => {
+                                const val = e.target.value;
+                                setDescriptionResults(prev => prev.map(p => p.pageId === item.pageId ? { ...p, bio: val, status: 'GENERATED' } : p));
+                              }}
+                              placeholder="e.g. Daily trending updates & breaking coverage 24/7."
+                              className="w-full bg-slate-950 border border-slate-700/70 rounded-lg px-2.5 py-1.5 text-xs text-white placeholder-slate-600 focus:outline-none focus:border-cyan-500"
+                            />
+                          </div>
+
+                          <div>
+                            <div className="flex items-center justify-between text-[11px] text-slate-400 mb-1">
+                              <span>Giới thiệu chi tiết (About 150-250 ký tự):</span>
+                              <span className="font-mono text-[10px] text-cyan-400">{(item.description || '').length} ký tự</span>
+                            </div>
+                            <textarea
+                              rows={2}
+                              value={item.description}
+                              onChange={(e) => {
+                                const val = e.target.value;
+                                setDescriptionResults(prev => prev.map(p => p.pageId === item.pageId ? { ...p, description: val, status: 'GENERATED' } : p));
+                              }}
+                              placeholder="e.g. Welcome to Daily News. Bringing you the latest reports, in-depth investigations, and live stories across America."
+                              className="w-full bg-slate-950 border border-slate-700/70 rounded-lg px-2.5 py-1.5 text-xs text-white placeholder-slate-600 focus:outline-none focus:border-cyan-500 resize-none"
+                            />
+                          </div>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              </div>
+            ) : (
+              <div className="space-y-4">
+                <div className="p-4 bg-slate-900/60 rounded-2xl border border-slate-700/60 space-y-3">
+                  <div className="flex items-center justify-between">
+                    <div>
+                      <h4 className="font-bold text-sm text-white">Xác Nhận Đồng Bộ Lên Facebook Graph API</h4>
+                      <p className="text-xs text-slate-400 mt-0.5">
+                        Hệ thống sẽ gọi API chính thức của Meta để cập nhật mục <code>about</code> và <code>bio</code> cho Fanpage
+                      </p>
+                    </div>
+                    <span className="px-3 py-1 rounded-full text-xs font-bold bg-cyan-500/10 text-cyan-400 border border-cyan-500/20">
+                      {descriptionResults.filter(r => r.bio || r.description).length} / {descriptionResults.length} Trang có nội dung
+                    </span>
+                  </div>
+
+                  <div className="p-3 bg-blue-950/30 rounded-xl border border-blue-500/20 text-xs text-slate-300">
+                    💡 <b>Lưu ý an toàn:</b> Mỗi lệnh đồng bộ được gửi trực tiếp từ máy chủ tới Facebook qua Access Token trang hiện tại. Nếu trang nào thiếu quyền quản trị mô tả, hệ thống sẽ bỏ qua và không làm gián đoạn các trang còn lại.
+                  </div>
+                </div>
+
+                <div className="border border-slate-700/60 rounded-2xl overflow-hidden bg-slate-900/60">
+                  <div className="p-2.5 bg-slate-800/60 font-bold text-slate-300 text-xs border-b border-slate-700/60 flex items-center justify-between">
+                    <span>Danh sách chuẩn bị đồng bộ:</span>
+                    <span className="font-mono text-cyan-400 text-[11px]">{descriptionResults.length} Fanpage</span>
+                  </div>
+                  <div className="divide-y divide-slate-800/80 max-h-[40vh] overflow-y-auto">
+                    {descriptionResults.map(p => (
+                      <div key={p.pageId} className="p-3 flex items-center justify-between gap-3 text-xs">
+                        <div className="min-w-0 flex-1">
+                          <span className="font-bold text-white block truncate">{p.pageName}</span>
+                          <span className="text-[11px] text-slate-400 block truncate mt-0.5">
+                            {p.bio || p.description || <i className="text-slate-600">Chưa có mô tả</i>}
+                          </span>
+                        </div>
+                        <div className="shrink-0">
+                          {p.status === 'SYNCED' ? (
+                            <span className="text-emerald-400 font-bold flex items-center gap-1 text-[11px]">
+                              <span className="material-symbols-outlined text-sm">verified</span> Đã đồng bộ
+                            </span>
+                          ) : (p.bio || p.description) ? (
+                            <span className="text-cyan-400 font-bold flex items-center gap-1 text-[11px]">
+                              <span className="material-symbols-outlined text-sm">pending</span> Sẵn sàng
+                            </span>
+                          ) : (
+                            <span className="text-slate-500 italic text-[11px]">Bỏ qua (Trống)</span>
+                          )}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              </div>
+            )}
+
+            {/** Modal Footer */}
+            <div className="pt-3 border-t border-fb-surface-hover/50 flex items-center justify-between gap-2.5">
+              <button
+                onClick={() => setIsBulkDescriptionModalOpen(false)}
+                disabled={isGeneratingDescriptions || isSyncingDescriptions}
+                className="px-4 py-2 bg-fb-surface-hover hover:bg-fb-surface-hover/80 text-fb-text font-bold rounded-xl text-xs transition-colors"
+              >
+                Đóng
+              </button>
+
+              <div className="flex items-center gap-2">
+                {descActiveStep === 1 ? (
+                  <button
+                    type="button"
+                    onClick={() => setDescActiveStep(2)}
+                    className="px-5 py-2.5 bg-gradient-to-r from-emerald-600 to-teal-600 hover:opacity-90 text-white font-bold rounded-xl text-xs flex items-center gap-1.5 shadow-md transition-all cursor-pointer"
+                  >
+                    <span>Tiếp Theo: Đồng Bộ Lên Facebook</span>
+                    <span className="material-symbols-outlined text-sm">arrow_forward</span>
+                  </button>
+                ) : (
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => setDescActiveStep(1)}
+                      className="px-4 py-2 bg-slate-800 hover:bg-slate-700 text-slate-300 font-bold rounded-xl text-xs transition-colors"
+                    >
+                      Quay Lại Sửa
+                    </button>
+                    <button
+                      type="button"
+                      onClick={handleBulkSyncDescriptionsSubmit}
+                      disabled={isSyncingDescriptions || descriptionResults.filter(r => r.bio || r.description).length === 0}
+                      className="px-5 py-2.5 bg-gradient-to-r from-cyan-600 to-blue-600 hover:opacity-90 text-white font-bold rounded-xl text-xs flex items-center gap-2 shadow-lg shadow-cyan-500/25 transition-all disabled:opacity-50 cursor-pointer"
+                    >
+                      {isSyncingDescriptions ? (
+                        <>
+                          <span className="material-symbols-outlined animate-spin text-sm">sync</span>
+                          <span>Đang Đồng Bộ Lên FB...</span>
+                        </>
+                      ) : (
+                        <>
+                          <span className="material-symbols-outlined text-sm">cloud_upload</span>
+                          <span>Đồng Bộ Lên Facebook Ngay</span>
+                        </>
+                      )}
+                    </button>
+                  </>
+                )}
+              </div>
             </div>
           </div>
         </div>

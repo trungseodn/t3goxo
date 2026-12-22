@@ -38,6 +38,7 @@ export interface ZTTeamFanpage {
   accountType?: string;
   businessId?: string | null;
   businessName?: string | null;
+  videoEngine?: string | null;
   appId?: string | null;
   appName?: string | null;
   tokenExpiry?: string | null;
@@ -45,6 +46,21 @@ export interface ZTTeamFanpage {
   hasFailedPosts?: boolean;
   isCheckpointBlocked?: boolean;
   isDead?: boolean;
+  coverUrl?: string | null;
+  brandingAvatarUrl?: string | null;
+  brandingCoverUrl?: string | null;
+  brandingStatus?: string | null;
+  brandingType?: string | null;
+  brandingTheme?: string | null;
+  brandingAvatarPrompt?: string | null;
+  brandingCoverPrompt?: string | null;
+  brandingError?: string | null;
+  brandingBio?: string | null;
+  brandingDescription?: string | null;
+  brandingCustomBioTemplate?: string | null;
+  brandingCustomDescTemplate?: string | null;
+  hasCustomAvatar?: boolean;
+  hasCustomCover?: boolean;
 }
 
 interface ZTTeamFacebookState {
