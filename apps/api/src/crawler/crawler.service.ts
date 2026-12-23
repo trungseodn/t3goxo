@@ -424,6 +424,7 @@ export class ZTTeamCrawlerService {
       });
 
       const shouldAutoQueueVideo = targetPage.post_format === 'reel' || targetPage.post_format === 'mixed';
+      const targetVideoEngine = (targetPage as any).video_engine || 'hook_image';
 
       if (imgRecord) {
         imgRecord = await this.prisma.ztteam_images.update({
@@ -438,6 +439,7 @@ export class ZTTeamCrawlerService {
             comment_step: 0,
             status: 'COMPLETED',
             video_status: shouldAutoQueueVideo ? 'PENDING' : 'NONE',
+            video_engine: targetVideoEngine,
             created_at: new Date(), /** Update timestamp to reflect exact recent crawl/render time */
             updated_at: new Date(),
           },
@@ -456,6 +458,7 @@ export class ZTTeamCrawlerService {
             comment_step: 0,
             status: 'COMPLETED', /** Ready for publisher.cron to post to Facebook! */
             video_status: shouldAutoQueueVideo ? 'PENDING' : 'NONE',
+            video_engine: targetVideoEngine,
           },
         });
       }

@@ -117,6 +117,7 @@ export class ZTTeamImageRenderCron implements OnApplicationBootstrap {
               wp_post_url: post.link,
               template_id: 'auto',
               status: 'QUEUED',
+              video_engine: (page as any).video_engine || 'hook_image',
             },
           });
 

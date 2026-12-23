@@ -76,6 +76,7 @@ export class ZTTeamImageController {
         wp_post_title: body.wpPostTitle,
         wp_post_url: body.wpPostUrl,
         template_id: body.templateId,
+        video_engine: (page as any).video_engine || 'hook_image',
       },
     });
 
@@ -1253,6 +1254,7 @@ export class ZTTeamImageController {
         status: 'COMPLETED',
         error_log: null,
         video_status: 'PENDING',
+        video_engine: (post.page as any)?.video_engine || 'hook_image',
       },
     });
 
@@ -1300,7 +1302,11 @@ export class ZTTeamImageController {
 
     const updated = await this.prisma.ztteam_images.update({
       where: { id },
-      data: { video_status: videoStatus, error_log: errorLog },
+      data: {
+        video_status: videoStatus,
+        error_log: errorLog,
+        ...(exhausted && hasVideo && current.video_url?.includes('hook_reel_') ? { video_engine: 'hook_image' } : {}),
+      },
     });
     this.eventEmitter.emit('image.updated', updated);
 

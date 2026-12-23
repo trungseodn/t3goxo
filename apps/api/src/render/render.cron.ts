@@ -134,7 +134,11 @@ export class ZTTeamRenderCron implements OnApplicationBootstrap {
               ? path.join(ztteam_getStorageRoot(), img.video_url.replace(/^\/storage\//, '').replace(/^[/\\]+/, ''))
               : '';
             if (existingVideo && fs.existsSync(existingVideo)) {
-              await this.prisma.ztteam_images.update({ where: { id: img.id }, data: { video_status: 'COMPLETED' } });
+              const fallbackEngine = img.video_url?.includes('hook_reel_') ? 'hook_image' : (img.video_engine || 'hook_image');
+              await this.prisma.ztteam_images.update({
+                where: { id: img.id },
+                data: { video_status: 'COMPLETED', video_engine: fallbackEngine },
+              });
               this.logger.warn(`[Muse Fallback] Bài ${img.id} (Page: ${img.page?.name}) chờ Muse quá ${museFallbackHours}h -> giữ video sẵn có`);
               continue;
             }
