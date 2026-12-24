@@ -212,6 +212,7 @@ export class ZTTeamFacebookController {
       coverFile: files?.cover?.[0],
       avatarUrl: body?.avatarUrl,
       coverUrl: body?.coverUrl,
+      partial: body?.partial,
       error: body?.error,
     });
   }

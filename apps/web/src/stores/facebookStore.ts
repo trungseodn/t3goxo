@@ -47,6 +47,7 @@ export interface ZTTeamFanpage {
   isCheckpointBlocked?: boolean;
   isDead?: boolean;
   coverUrl?: string | null;
+  cover_url?: string | null;
   brandingAvatarUrl?: string | null;
   brandingCoverUrl?: string | null;
   brandingStatus?: string | null;

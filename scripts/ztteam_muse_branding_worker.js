@@ -436,7 +436,7 @@ async function ztteam_processBrandingJob(job) {
 
     /** Báo lỗi về server để giải phóng hàng đợi */
     try {
-      await axios.post(`${TARGET_URL}/api/facebook/pages/branding/${pageId}/reset`, {
+      await axios.post(`${TARGET_URL}/api/facebook/pages/branding/${pageId}/attach-result`, {
         error: err.message
       });
       console.log(`⚠️ [${WORKER_NAME}] Đã chuyển trạng thái FAILED trên máy chủ.`);

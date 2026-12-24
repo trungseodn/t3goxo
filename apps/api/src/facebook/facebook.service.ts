@@ -3480,6 +3480,8 @@ export class ZTTeamFacebookService {
     theme?: string;
     autoApplyFacebook?: boolean;
     brandingType?: 'both' | 'avatar' | 'cover';
+    redraw?: boolean;
+    includePageNameText?: boolean;
     customBioTemplate?: string;
     customDescTemplate?: string;
     autoApplyBioDesc?: boolean;
@@ -3494,10 +3496,16 @@ export class ZTTeamFacebookService {
       theme = 'story_narrative',
       autoApplyFacebook = true,
       brandingType = 'both',
+      redraw = false,
+      includePageNameText = true,
       customBioTemplate,
       customDescTemplate,
       autoApplyBioDesc = true,
     } = body;
+
+    if ((scope === 'selected' || redraw) && (!Array.isArray(pageIds) || pageIds.length === 0 || scope !== 'selected')) {
+      throw new BadRequestException('Vui lòng chọn ít nhất 1 Fanpage để đưa vào hàng đợi.');
+    }
 
     const user = await this.prisma.ztteam_users.findUnique({ where: { id: userId } });
     const isAdmin = !user || user.role === 'ADMIN';
@@ -3523,6 +3531,7 @@ export class ZTTeamFacebookService {
     });
 
     const filteredPages = candidatePages.filter(p => {
+      if (redraw) return !!(p.branding_avatar_url || p.branding_cover_url || p.avatar || p.cover_url);
       if (scope === 'selected') return true;
       const hasAvatar = !!(p as any).branding_avatar_url;
       const hasCover = !!(p as any).branding_cover_url;
@@ -3548,35 +3557,30 @@ export class ZTTeamFacebookService {
 
     let queuedCount = 0;
     for (const page of filteredPages) {
-      const pageAvatarPrompt = defaultAvatarPrompt
-        .replace(/\{PAGE_NAME\}/g, page.name)
-        .replace(/\{CATEGORY\}/g, page.category || 'News')
-        .replace(/\{THEME\}/g, theme);
-
-      const pageCoverPrompt = defaultCoverPrompt
-        .replace(/\{PAGE_NAME\}/g, page.name)
-        .replace(/\{CATEGORY\}/g, page.category || 'News')
-        .replace(/\{THEME\}/g, theme);
+      const fillTemplate = (template: string) => template
+        .replace(/\{PAGE_NAME\}/g, () => page.name)
+        .replace(/\{CATEGORY\}/g, () => page.category || 'News')
+        .replace(/\{THEME\}/g, () => theme);
+      const redrawInstruction = !redraw ? '' : includePageNameText
+        ? ` Use the current Fanpage name exactly as written for visible branding: ${JSON.stringify(page.name)}.`
+        : ' Keep the Fanpage name out of the artwork.';
+      const pageAvatarPrompt = fillTemplate(defaultAvatarPrompt) + redrawInstruction;
+      const pageCoverPrompt = fillTemplate(defaultCoverPrompt) + redrawInstruction;
 
       const defaultBioTemplate = customBioTemplate?.trim();
       const defaultDescTemplate = customDescTemplate?.trim();
 
-      const pageBio = defaultBioTemplate
-        ? defaultBioTemplate
-            .replace(/\{PAGE_NAME\}/g, page.name)
-            .replace(/\{CATEGORY\}/g, page.category || 'News')
-            .replace(/\{THEME\}/g, theme)
-        : undefined;
+      const pageBio = autoApplyBioDesc && defaultBioTemplate ? fillTemplate(defaultBioTemplate) : undefined;
+      const pageDesc = autoApplyBioDesc && defaultDescTemplate ? fillTemplate(defaultDescTemplate) : undefined;
 
-      const pageDesc = defaultDescTemplate
-        ? defaultDescTemplate
-            .replace(/\{PAGE_NAME\}/g, page.name)
-            .replace(/\{CATEGORY\}/g, page.category || 'News')
-            .replace(/\{THEME\}/g, theme)
-        : undefined;
-
-      await this.prisma.ztteam_pages.update({
-        where: { id: page.id },
+      const { count } = await this.prisma.ztteam_pages.updateMany({
+        where: {
+          AND: [whereClause, { id: page.id }],
+          ...(redraw ? { OR: [
+            { branding_status: null },
+            { branding_status: { notIn: ['PENDING', 'PROCESSING'] } },
+          ] } : {}),
+        },
         data: {
           branding_status: 'PENDING',
           branding_type: brandingType,
@@ -3588,15 +3592,19 @@ export class ZTTeamFacebookService {
           branding_auto_apply: autoApplyFacebook,
           branding_error: null,
           branding_updated_at: new Date(),
-        } as any
+        },
       });
-      queuedCount++;
+      queuedCount += count;
     }
 
+    const skipped = filteredPages.length - queuedCount;
+    const action = redraw ? 'vẽ lại ảnh' : 'tạo nhận diện';
+    const message = queuedCount > 0 ? `Đã đưa ${queuedCount} Fanpage vào hàng đợi ${action} bằng Muse.` : '';
+    const skippedMessage = skipped > 0 ? ` Bỏ qua ${skipped} Fanpage đã có tác vụ đang chờ, đang vẽ hoặc vừa thay đổi trạng thái.` : '';
     return {
-      success: true,
+      success: queuedCount > 0,
       totalQueued: queuedCount,
-      message: `Đã đưa ${queuedCount} Fanpage vào hàng đợi tạo nhận diện Muse thành công!`,
+      message: (message + skippedMessage).trim(),
     };
   }
 
