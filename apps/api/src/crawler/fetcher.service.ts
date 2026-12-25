@@ -7,6 +7,13 @@ import * as path from 'path';
 import { ztteam_getSourceOriginalsPath } from '../common/ztteam_storage.util';
 import { ztteam_isFoxNewsUrl, ztteam_stripFoxBoilerplateHtml, ztteam_stripFoxBoilerplateText } from './fox-boilerplate';
 import { ztteam_stripPromoBoilerplateHtml, ztteam_stripPromoBoilerplateText } from './promo-boilerplate';
+import {
+  ZTTEAM_NON_ARTICLE_MEDIA_PATHS,
+  ztteam_countRealSentences,
+  ztteam_isNonArticleMediaUrl,
+  ztteam_isNonArticleOgType,
+  ztteam_validateArticleHtmlStructure,
+} from './article-quality';
 
 export interface ZTTeamFetchResult {
   title: string;
@@ -198,7 +205,8 @@ export class ZTTeamFetcherService {
         '/signup',
         '/cart',
         '/checkout',
-        '/my-account'
+        '/my-account',
+        ...ZTTEAM_NON_ARTICLE_MEDIA_PATHS,
       ];
 
       for (const keyword of nonArticleKeywords) {
@@ -328,8 +336,8 @@ export class ZTTeamFetcherService {
       return { isValid: false, reason: `Nội dung quá ngắn (${trimmedContent.length} ký tự < 250 ký tự tiêu chuẩn)` };
     }
 
-    /** 3. Kiểm tra số câu hoàn chỉnh */
-    const sentenceCount = (trimmedContent.match(/[.!?](\s+|$)/g) || []).length;
+    /** 3. Kiểm tra số câu hoàn chỉnh (bỏ qua viết tắt như U.S., A.I., Dec., Dr.) */
+    const sentenceCount = ztteam_countRealSentences(trimmedContent);
     if (sentenceCount < 2) {
       return { isValid: false, reason: `Nội dung không đủ câu hoàn chỉnh (${sentenceCount} câu < 2)` };
     }
@@ -401,6 +409,7 @@ export class ZTTeamFetcherService {
     }
     let text = rawBody;
     let title = '';
+    let ogType = '';
     let featuredImage: string | null = null;
     const images: string[] = [];
 
@@ -411,6 +420,7 @@ export class ZTTeamFetcherService {
         title = data.title || '';
         text = data.content || rawBody;
         const meta = data.metadata || {};
+        ogType = meta['og:type'] || '';
         featuredImage = meta['og:image'] || meta['twitter:image'] || data.image || null;
         if (featuredImage) {
           images.push(featuredImage);
@@ -425,6 +435,13 @@ export class ZTTeamFetcherService {
           break;
         }
       }
+    }
+
+    if (ztteam_isNonArticleOgType(ogType)) {
+      throw new HttpException(
+        `Không phải bài viết hợp lệ (Trang có og:type="${ogType}", không phải bài viết văn bản)`,
+        HttpStatus.BAD_REQUEST,
+      );
     }
 
     const imgRegex = /!\[.*?\]\((https?:\/\/[^\s\)]+)\)/g;
@@ -738,6 +755,13 @@ export class ZTTeamFetcherService {
       throw new HttpException("URL không hợp lệ", HttpStatus.BAD_REQUEST);
     }
 
+    if (ztteam_isNonArticleMediaUrl(url)) {
+      throw new HttpException(
+        'Không phải bài viết hợp lệ (URL thuộc trang video/media/gallery hoặc hồ sơ tác giả, không phải bài viết văn bản)',
+        HttpStatus.BAD_REQUEST,
+      );
+    }
+
     try {
       const html = await this.ztteam_fetchHtml(url);
 
@@ -752,6 +776,14 @@ export class ZTTeamFetcherService {
       }
 
       const $ = cheerio.load(html);
+
+      const ogType = $('meta[property="og:type"]').attr('content');
+      if (ztteam_isNonArticleOgType(ogType)) {
+        throw new HttpException(
+          `Không phải bài viết hợp lệ (Trang có og:type="${ogType}", không phải bài viết văn bản)`,
+          HttpStatus.BAD_REQUEST,
+        );
+      }
 
       const image = this.ztteam_extractOgImage($);
       const siteName = this.ztteam_extractSiteName($);
@@ -792,10 +824,17 @@ export class ZTTeamFetcherService {
         images = images.filter(img => getBaseImg(img) !== baseOg);
       }
 
-      /** ZTTeam Gatekeeper: Kiểm duyệt chất lượng tiêu đề và nội dung */
+      /** ZTTeam Gatekeeper: Kiểm duyệt chất lượng tiêu đề, nội dung và cấu trúc HTML (chặn trang danh sách video/playlist) */
       const validation = this.ztteam_validateStoryArticle(title, content);
       if (!validation.isValid) {
         throw new HttpException(`Không phải bài viết hợp lệ (${validation.reason})`, HttpStatus.BAD_REQUEST);
+      }
+
+      if (contentHtml) {
+        const htmlValidation = ztteam_validateArticleHtmlStructure(contentHtml);
+        if (!htmlValidation.isValid) {
+          throw new HttpException(`Không phải bài viết hợp lệ (${htmlValidation.reason})`, HttpStatus.BAD_REQUEST);
+        }
       }
 
       /** ZTTeam: Chuẩn hóa HTML giữ lại ảnh bài viết cho website đích */
