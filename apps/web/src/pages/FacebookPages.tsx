@@ -748,6 +748,8 @@ export default function FacebookPages() {
   const [bulkLinkViewThreshold, setBulkLinkViewThreshold] = useState<number>(1000);
   const [bulkLinkPlacement, setBulkLinkPlacement] = useState<'comment' | 'caption' | 'both'>('comment');
   const [bulkLinkFallbackHours, setBulkLinkFallbackHours] = useState<number>(12);
+  const [bulkCaptionLinkEnabled, setBulkCaptionLinkEnabled] = useState<boolean>(true);
+  const [bulkCaptionLinkThreshold, setBulkCaptionLinkThreshold] = useState<number>(10000);
 
   /** State Modal Đổi Hạng Mục (Category) Hàng Loạt */
   const [isBulkCategoryModalOpen, setIsBulkCategoryModalOpen] = useState(false);
@@ -1024,6 +1026,7 @@ export default function FacebookPages() {
         linkViewThreshold: bulkLinkViewThreshold,
         linkTargetPlacement: bulkLinkPlacement,
         linkFallbackAfterHours: bulkLinkFallbackHours,
+        captionLinkViewThreshold: bulkCaptionLinkEnabled ? (Number(bulkCaptionLinkThreshold) || 10000) : 0,
       });
       if (res.data?.success) {
         ztteam_showToast(res.data.message || 'Áp dụng cài đặt hàng loạt thành công!', 'success');
@@ -2758,6 +2761,67 @@ export default function FacebookPages() {
                         />
                       </div>
                     </div>
+                  </div>
+                )}
+
+                {bulkLinkMode !== 'disabled' && (
+                  <div className="pt-2.5 border-t border-slate-700/40 space-y-2 animate-in fade-in duration-200">
+                    <div className="flex items-center justify-between gap-3">
+                      <div>
+                        <div className="flex items-center gap-1.5">
+                          <span className="text-[11px] font-bold text-cyan-300">Tự Động Gắn Link Caption Khi Video Viral</span>
+                          {bulkCaptionLinkEnabled && (
+                            <span className="text-[10px] text-amber-300 font-mono font-bold bg-amber-500/10 px-1.5 py-0.5 rounded-full border border-amber-500/20">
+                              ≥ {bulkCaptionLinkThreshold.toLocaleString('vi-VN')} views
+                            </span>
+                          )}
+                        </div>
+                        <span className="text-[10px] text-slate-400 block mt-0.5">
+                          Chỉ áp dụng cho Video/Reels: vượt ngưỡng view sẽ tự động chèn thêm link vào Caption
+                        </span>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => setBulkCaptionLinkEnabled(!bulkCaptionLinkEnabled)}
+                        className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full transition-colors ${
+                          bulkCaptionLinkEnabled ? 'bg-cyan-500' : 'bg-black/30 shadow-inner border border-white/5'
+                        }`}
+                      >
+                        <span className={`inline-block h-4 w-4 transform rounded-full bg-white transition-transform ${bulkCaptionLinkEnabled ? 'translate-x-6' : 'translate-x-1'}`} />
+                      </button>
+                    </div>
+
+                    {bulkCaptionLinkEnabled && (
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="flex items-center gap-1.5">
+                          {[5000, 10000, 20000, 50000].map(cnt => (
+                            <button
+                              key={cnt}
+                              type="button"
+                              onClick={() => setBulkCaptionLinkThreshold(cnt)}
+                              className={`px-2 py-0.5 rounded text-[11px] font-bold border transition-all ${
+                                bulkCaptionLinkThreshold === cnt
+                                  ? 'bg-amber-500/20 border-amber-500/60 text-amber-300'
+                                  : 'bg-slate-900 border-slate-700 text-slate-400'
+                              }`}
+                            >
+                              {cnt / 1000}k
+                            </button>
+                          ))}
+                        </div>
+                        <div className="flex items-center gap-1.5">
+                          <input
+                            type="number"
+                            min={1000}
+                            step={1000}
+                            value={bulkCaptionLinkThreshold}
+                            onChange={(e) => setBulkCaptionLinkThreshold(Math.max(1000, Number(e.target.value) || 10000))}
+                            className="w-24 bg-slate-900 border border-slate-700 rounded-lg px-2 py-0.5 text-xs text-white text-right focus:outline-none focus:border-amber-400 font-mono"
+                          />
+                          <span className="text-[10px] text-slate-400">views</span>
+                        </div>
+                      </div>
+                    )}
                   </div>
                 )}
               </div>

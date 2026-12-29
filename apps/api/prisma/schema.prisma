@@ -108,6 +108,7 @@ model ztteam_pages {
   link_view_threshold            Int      @default(1000)
   link_target_placement          String   @default("comment") /** 'comment' | 'caption' | 'both' */
   link_fallback_after_hours      Int      @default(12)
+  caption_link_view_threshold    Int      @default(10000) /** 0 = tắt, >0 = tự động gắn link vào caption khi video đạt mốc view */
   schedule_mode                  String   @default("fixed") 
   schedule_fixed_times           String[] @default([]) 
   schedule_immediate_gap_minutes Int      @default(60) 

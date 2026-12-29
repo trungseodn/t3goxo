@@ -76,6 +76,7 @@ export class ZTTeamFacebookController {
       linkViewThreshold?: number;
       linkTargetPlacement?: 'comment' | 'caption' | 'both';
       linkFallbackAfterHours?: number;
+      captionLinkViewThreshold?: number;
     },
     @Request() req: any
   ) {

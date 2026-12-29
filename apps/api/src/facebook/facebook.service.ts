@@ -6,6 +6,11 @@ import { ZTTeamAIService } from '../ai/ai.service';
 import { ZTTeamStoryTestService } from '../story-test/story-test.service';
 import { firstValueFrom } from 'rxjs';
 import { ztteam_getGoldenTimesVN, ztteam_getStaggerOffsetMinutes, ztteam_addMinutesToTime } from '../render/publisher-schedule';
+import {
+  ZTTEAM_DEFAULT_CAPTION_LINK_THRESHOLD,
+  ztteam_buildCaptionWithLink,
+  ztteam_isPermanentCaptionEditError,
+} from '../render/viral-caption-link';
 
 @Injectable()
 export class ZTTeamFacebookService {
@@ -895,6 +900,7 @@ export class ZTTeamFacebookService {
       link_view_threshold: (page as any).link_view_threshold !== undefined ? (page as any).link_view_threshold : 1000,
       link_target_placement: (page as any).link_target_placement || 'comment',
       link_fallback_after_hours: (page as any).link_fallback_after_hours !== undefined ? (page as any).link_fallback_after_hours : 12,
+      caption_link_view_threshold: (page as any).caption_link_view_threshold !== undefined ? (page as any).caption_link_view_threshold : ZTTEAM_DEFAULT_CAPTION_LINK_THRESHOLD,
       schedule_mode: page.schedule_mode,
       schedule_fixed_times: page.schedule_fixed_times,
       schedule_immediate_gap_minutes: page.schedule_immediate_gap_minutes,
@@ -959,6 +965,7 @@ export class ZTTeamFacebookService {
       link_view_threshold: config.link_view_threshold !== undefined ? Number(config.link_view_threshold) : 1000,
       link_target_placement: config.link_target_placement || 'comment',
       link_fallback_after_hours: config.link_fallback_after_hours !== undefined ? Number(config.link_fallback_after_hours) : 12,
+      caption_link_view_threshold: config.caption_link_view_threshold !== undefined ? Math.max(0, Number(config.caption_link_view_threshold) || 0) : ZTTEAM_DEFAULT_CAPTION_LINK_THRESHOLD,
       schedule_mode: config.schedule_mode || 'fixed',
       schedule_fixed_times: Array.isArray(config.schedule_fixed_times) ? config.schedule_fixed_times : [],
       schedule_immediate_gap_minutes: config.schedule_immediate_gap_minutes !== undefined ? Number(config.schedule_immediate_gap_minutes) : 60,
@@ -1235,6 +1242,7 @@ export class ZTTeamFacebookService {
       linkViewThreshold?: number;
       linkTargetPlacement?: 'comment' | 'caption' | 'both';
       linkFallbackAfterHours?: number;
+      captionLinkViewThreshold?: number;
     }
   ) {
     const {
@@ -1248,7 +1256,8 @@ export class ZTTeamFacebookService {
       linkMode,
       linkViewThreshold,
       linkTargetPlacement,
-      linkFallbackAfterHours
+      linkFallbackAfterHours,
+      captionLinkViewThreshold,
     } = data;
 
     if (!pageIds || pageIds.length === 0) {
@@ -1311,6 +1320,9 @@ export class ZTTeamFacebookService {
       }
       if (linkFallbackAfterHours !== undefined) {
         updateData.link_fallback_after_hours = Number(linkFallbackAfterHours);
+      }
+      if (captionLinkViewThreshold !== undefined) {
+        updateData.caption_link_view_threshold = Math.max(0, Number(captionLinkViewThreshold) || 0);
       }
 
       await this.prisma.ztteam_pages.update({
@@ -3282,25 +3294,54 @@ export class ZTTeamFacebookService {
       throw new BadRequestException('Fanpage không tồn tại hoặc chưa có Token hợp lệ');
     }
 
-    try {
-      const payload: any = {
-        access_token: page.page_token_encrypted,
-      };
-      if (isVideo) {
-        payload.description = message;
-      } else {
-        payload.message = message;
-      }
+    const token = page.page_token_encrypted;
+    const payload: Record<string, string> = isVideo
+      ? { description: message, access_token: token }
+      : { message, access_token: token };
 
+    try {
       const res = await firstValueFrom(
         this.httpService.post(
           `https://graph.facebook.com/${this.API_VERSION}/${postId}`,
-          null,
-          { params: payload }
+          payload,
+          { timeout: 20000 }
         )
       );
       return res.data;
     } catch (err: any) {
+      /** Fallback cho Video/Reel: nếu POST /{video_id} lỗi, thử lấy post_id rồi cập nhật /{fb_page_id}_{post_id} */
+      if (isVideo && !postId.includes('_')) {
+        try {
+          const metaRes = await firstValueFrom(
+            this.httpService.get(
+              `https://graph.facebook.com/${this.API_VERSION}/${postId}`,
+              {
+                params: { fields: 'post_id', access_token: token },
+                timeout: 15000,
+              }
+            )
+          );
+          const graphPostId = metaRes.data?.post_id;
+          if (graphPostId) {
+            const fullPostId = String(graphPostId).includes('_')
+              ? String(graphPostId)
+              : `${page.fb_page_id}_${graphPostId}`;
+            const fallbackRes = await firstValueFrom(
+              this.httpService.post(
+                `https://graph.facebook.com/${this.API_VERSION}/${fullPostId}`,
+                { message, access_token: token },
+                { timeout: 20000 }
+              )
+            );
+            this.logger.log(`[Caption Fallback] Đã cập nhật caption video ${postId} qua Page Post ${fullPostId}`);
+            return fallbackRes.data;
+          }
+        } catch (fallbackErr: any) {
+          const fbFallbackMsg = fallbackErr.response?.data?.error?.message || fallbackErr.message;
+          this.logger.warn(`[Caption Fallback] Thử cập nhật qua Page Post cho video ${postId} cũng thất bại: ${fbFallbackMsg}`);
+        }
+      }
+
       const errMsg = err.response?.data?.error?.message || err.message;
       this.logger.error(`Lỗi cập nhật caption cho post ${postId} trên Page ${page.name}: ${errMsg}`);
       throw err;
@@ -3320,7 +3361,16 @@ export class ZTTeamFacebookService {
     utmSource?: string;
   }) {
     const { page, postId, wpPostUrl, placement, currentCaption = '', isVideo = false, utmSource = 'reel' } = params;
-    if (!postId || !wpPostUrl) return { success: false, error: 'Thiếu postId hoặc wpPostUrl' };
+    if (!postId || !wpPostUrl) {
+      return {
+        success: false,
+        commentSuccess: false,
+        captionSuccess: false,
+        permanentCaptionFailure: false,
+        placement,
+        error: 'Thiếu postId hoặc wpPostUrl',
+      };
+    }
 
     const slugify = (text: string) => {
       if (!text) return '';
@@ -3335,6 +3385,7 @@ export class ZTTeamFacebookService {
 
     let commentSuccess = false;
     let captionSuccess = false;
+    let permanentCaptionFailure = false;
 
     // 1. Chèn vào Comment
     if (placement === 'comment' || placement === 'both') {
@@ -3354,22 +3405,51 @@ export class ZTTeamFacebookService {
     // 2. Chèn vào Caption
     if (placement === 'caption' || placement === 'both') {
       try {
-        const prefixes = [
-          '👉 Discover more here:',
-          '🔥 Read the full story:',
-          '📌 Check out the details:',
-          '👇 Full article link:',
-          '🔗 Learn more at:'
-        ];
-        const prefix = prefixes[Math.floor(Math.random() * prefixes.length)];
-        const cleanOldCaption = (currentCaption || '').split(/\n\n.*utm_source=/)[0].trim();
-        const newCaption = `${cleanOldCaption}\n\n${prefix} ${trackingLink}`;
+        /** Ưu tiên đọc caption trực tiếp từ Facebook để giữ nguyên nội dung thực tế và tránh gắn trùng link */
+        let baseCaption = (currentCaption || '').trim();
+        if (page?.page_token_encrypted) {
+          try {
+            const liveRes = await firstValueFrom(
+              this.httpService.get(
+                `https://graph.facebook.com/${this.API_VERSION}/${postId}`,
+                {
+                  params: {
+                    fields: isVideo ? 'description' : 'message',
+                    access_token: page.page_token_encrypted,
+                  },
+                  timeout: 15000,
+                }
+              )
+            );
+            const liveText = isVideo ? liveRes.data?.description : liveRes.data?.message;
+            if (typeof liveText === 'string' && liveText.trim()) {
+              baseCaption = liveText.trim();
+            }
+          } catch {
+            /** Nếu không đọc được live caption thì dùng caption lưu trong DB */
+          }
+        }
 
-        await this.ztteam_updatePostCaption(page.fb_page_id, postId, newCaption, isVideo);
-        captionSuccess = true;
-        this.logger.log(`[Link Injection] Đã cập nhật caption bài ${postId} trên Page "${page.name}"`);
+        const { caption: newCaption, alreadyPresent } = ztteam_buildCaptionWithLink(
+          baseCaption,
+          trackingLink,
+          wpPostUrl,
+        );
+
+        if (alreadyPresent) {
+          captionSuccess = true;
+          this.logger.log(`[Link Injection] Caption bài ${postId} trên Page "${page.name}" đã có sẵn link, bỏ qua cập nhật.`);
+        } else {
+          await this.ztteam_updatePostCaption(page.fb_page_id, postId, newCaption, isVideo);
+          captionSuccess = true;
+          this.logger.log(`[Link Injection] Đã cập nhật caption gắn link bài ${postId} trên Page "${page.name}"`);
+        }
       } catch (capErr: any) {
-        this.logger.error(`[Link Injection] Lỗi cập nhật caption cho bài ${postId}: ${capErr.message}`);
+        permanentCaptionFailure = ztteam_isPermanentCaptionEditError(capErr);
+        const capErrMsg = capErr.response?.data?.error?.message || capErr.message;
+        this.logger.error(
+          `[Link Injection] Lỗi cập nhật caption cho bài ${postId} (vĩnh viễn=${permanentCaptionFailure}): ${capErrMsg}`
+        );
       }
     }
 
@@ -3377,6 +3457,7 @@ export class ZTTeamFacebookService {
       success: commentSuccess || captionSuccess,
       commentSuccess,
       captionSuccess,
+      permanentCaptionFailure,
       placement,
     };
   }

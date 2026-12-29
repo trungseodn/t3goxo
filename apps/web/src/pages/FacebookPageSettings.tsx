@@ -72,6 +72,8 @@ export default function FacebookPageSettings() {
   const [linkTargetPlacement, setLinkTargetPlacement] = useState<'comment' | 'caption' | 'both'>('comment');
   const [linkFallbackAfterHours, setLinkFallbackAfterHours] = useState<number>(12);
   const [isFallbackEnabled, setIsFallbackEnabled] = useState<boolean>(true);
+  const [captionLinkViewThreshold, setCaptionLinkViewThreshold] = useState<number>(10000);
+  const [isCaptionLinkEnabled, setIsCaptionLinkEnabled] = useState<boolean>(true);
   const [scheduleMode, setScheduleMode] = useState('fixed');
   const [scheduleFixedTimes, setScheduleFixedTimes] = useState<string[]>([]);
   const [timeInput, setTimeInput] = useState('');
@@ -314,6 +316,9 @@ export default function FacebookPageSettings() {
       const fallbackH = data.link_fallback_after_hours !== undefined ? data.link_fallback_after_hours : 12;
       setLinkFallbackAfterHours(fallbackH);
       setIsFallbackEnabled(fallbackH > 0);
+      const captionThreshold = data.caption_link_view_threshold !== undefined ? Number(data.caption_link_view_threshold) : 10000;
+      setCaptionLinkViewThreshold(captionThreshold > 0 ? captionThreshold : 10000);
+      setIsCaptionLinkEnabled(captionThreshold > 0);
       setScheduleMode(data.schedule_mode || 'fixed');
       setScheduleFixedTimes(data.schedule_fixed_times || []);
       setScheduleImmediateGap(data.schedule_immediate_gap_minutes || 60);
@@ -454,6 +459,7 @@ export default function FacebookPageSettings() {
         link_view_threshold: Number(linkViewThreshold) || 1000,
         link_target_placement: linkTargetPlacement,
         link_fallback_after_hours: isFallbackEnabled ? (Number(linkFallbackAfterHours) || 12) : 0,
+        caption_link_view_threshold: isCaptionLinkEnabled ? (Number(captionLinkViewThreshold) || 10000) : 0,
         schedule_mode: scheduleMode,
         schedule_fixed_times: Array.isArray(scheduleFixedTimes) ? scheduleFixedTimes : [],
         schedule_immediate_gap_minutes: Number(scheduleImmediateGap) || 60,
@@ -1283,6 +1289,75 @@ export default function FacebookPageSettings() {
                     <div className="flex items-start gap-2 bg-black/20 p-2.5 rounded-xl border border-white/5 text-[11px] text-fb-text-muted">
                       <span className="material-symbols-outlined text-blue-400 text-base mt-0.5 shrink-0">info</span>
                       <span>Hệ thống sẽ tự động gắn bình luận chứa link bài viết gốc ngay khi video xuất bản thành công lên Facebook.</span>
+                    </div>
+                  )}
+
+                  {linkMode !== 'disabled' && (
+                    <div className="bg-black/25 p-4 rounded-xl border border-white/5 space-y-3 animate-in fade-in duration-200">
+                      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                        <div>
+                          <div className="flex items-center gap-2 flex-wrap">
+                            <span className="text-xs font-bold text-fb-text flex items-center gap-1.5">
+                              <span className="material-symbols-outlined text-[15px] text-cyan-400">edit_note</span>
+                              Tự Động Gắn Link Vào Caption Khi Video Viral
+                            </span>
+                            {isCaptionLinkEnabled && (
+                              <span className="text-[10px] text-cyan-300 font-mono font-bold bg-cyan-500/10 px-2 py-0.5 rounded-full border border-cyan-500/20">
+                                Video ≥ {captionLinkViewThreshold.toLocaleString('vi-VN')} views
+                              </span>
+                            )}
+                          </div>
+                          <p className="text-[11px] text-fb-text-muted mt-0.5">
+                            Chỉ áp dụng cho Video/Reels: khi video vượt ngưỡng lượt xem, hệ thống tự động chỉnh sửa Caption để chèn link bài viết gốc (chạy song song với Comment, chống lặp link).
+                          </p>
+                        </div>
+
+                        <div className="flex items-center gap-3 shrink-0">
+                          <button
+                            type="button"
+                            onClick={() => setIsCaptionLinkEnabled(!isCaptionLinkEnabled)}
+                            className={`relative inline-flex h-6 w-11 items-center rounded-full transition-colors ${
+                              isCaptionLinkEnabled ? 'bg-cyan-500' : 'bg-black/30 shadow-inner border border-white/5'
+                            }`}
+                          >
+                            <span className={`inline-block h-4 w-4 transform rounded-full bg-white transition-transform ${isCaptionLinkEnabled ? 'translate-x-6' : 'translate-x-1'}`} />
+                          </button>
+                        </div>
+                      </div>
+
+                      {isCaptionLinkEnabled && (
+                        <div className="pt-2.5 border-t border-white/5 space-y-2.5">
+                          <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                            {[5000, 10000, 20000, 50000].map(cnt => (
+                              <button
+                                key={cnt}
+                                type="button"
+                                onClick={() => setCaptionLinkViewThreshold(cnt)}
+                                className={`py-2 px-2.5 rounded-lg border text-center transition-all text-xs font-bold ${
+                                  captionLinkViewThreshold === cnt
+                                    ? 'bg-amber-500/20 border-amber-500/60 text-amber-300 shadow-sm'
+                                    : 'bg-slate-900/60 border-slate-700/60 text-slate-300 hover:border-slate-500'
+                                }`}
+                              >
+                                {cnt / 1000}k view
+                              </button>
+                            ))}
+                          </div>
+
+                          <div className="flex items-center gap-2">
+                            <span className="text-[11px] text-fb-text-muted whitespace-nowrap">Hoặc nhập mốc view tùy chỉnh:</span>
+                            <input
+                              type="number"
+                              min={1000}
+                              step={1000}
+                              value={captionLinkViewThreshold}
+                              onChange={(e) => setCaptionLinkViewThreshold(Math.max(1000, Number(e.target.value) || 10000))}
+                              className="w-32 bg-slate-900 border border-slate-700 rounded-lg px-2.5 py-1 text-xs text-white focus:outline-none focus:border-amber-400 font-mono"
+                            />
+                            <span className="text-[11px] text-fb-text-muted">lượt xem</span>
+                          </div>
+                        </div>
+                      )}
                     </div>
                   )}
 
